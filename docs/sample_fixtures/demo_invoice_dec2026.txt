@@ -1,0 +1,7 @@
+INVOICE #INV-2026-1204
+Supplier: AgroInputs Tunisia
+Invoice Date: 2026-12-04
+Due Date: 2026-12-19
+Description: Organic fertilizer & drip-line valves
+Total Amount: 1450.00 TND
+Status: Pending

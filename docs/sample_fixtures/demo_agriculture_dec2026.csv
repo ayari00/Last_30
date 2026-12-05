@@ -1,0 +1,13 @@
+date,due_date,description,amount,currency,type,category,counterparty,payment_status
+2026-09-08,,Irrigation pump maintenance,-1100.00,TND,expense,maintenance,AgroTech,paid
+2026-09-20,,Fertilizer batch autumn,-2800.00,TND,expense,fertilizer,AgroInputs,paid
+2026-09-28,,Summer fig harvest batch,4600.00,TND,income,harvest_sales,LocalMarket,paid
+2026-10-10,,Early olive harvest sale,5200.00,TND,income,harvest_sales,OliveExport,paid
+2026-10-18,,Diesel fuel & transport,-950.00,TND,expense,fuel,FuelCo,paid
+2026-10-27,,Packaging crates & bottles,-1300.00,TND,expense,supplies,MedPack,paid
+2026-11-08,,Mid-season olive oil batch,4800.00,TND,income,harvest_sales,OliveExport,paid
+2026-11-18,,Seasonal pruning & labor,-2600.00,TND,expense,labor,MillCoop,paid
+2026-11-26,,Fertilizer top-up & fuel,-1450.00,TND,expense,fertilizer,AgroInputs,paid
+2026-12-14,2026-12-16,Main seasonal harvest delivery,14000.00,TND,income,harvest_sales,OliveExport,pending
+2026-12-22,2026-12-24,Seasonal milling & harvest labor,-8500.00,TND,expense,labor,MillCoop,pending
+2026-12-27,2026-12-28,Cold-storage & export packaging,-1800.00,TND,expense,marketing,ExpoPack,pending

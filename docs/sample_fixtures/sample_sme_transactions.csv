@@ -1,0 +1,10 @@
+date,due_date,description,amount,currency,type,category,counterparty,payment_status
+2026-09-05,,Monthly SaaS subscriptions,4200.00,TND,income,subscriptions,RetailGroup,paid
+2026-09-12,,Cloud hosting & servers,-850.00,TND,expense,infrastructure,CloudHost,paid
+2026-09-25,,Office rent,-1600.00,TND,expense,rent,ImmoCenter,paid
+2026-10-05,,Enterprise onboarding batch,3600.00,TND,income,subscriptions,MedRetail,paid
+2026-10-14,,Cloud hosting & servers,-920.00,TND,expense,infrastructure,CloudHost,paid
+2026-10-25,,Office rent,-1600.00,TND,expense,rent,ImmoCenter,paid
+2026-10-28,,Marketing campaign,-1400.00,TND,expense,marketing,MediaAgency,paid
+2026-11-15,2026-11-20,Pending enterprise renewal,7500.00,TND,income,subscriptions,MedRetail,pending
+2026-11-22,2026-11-25,Server hardware upgrade,-6500.00,TND,expense,equipment,TechVendor,pending

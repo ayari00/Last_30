@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+:root {
+  --color-navy: #14243A;
+  --color-blue: #2463A6;
+  --color-teal: #148A83;
+  --color-bg: #F7F9FB;
+  --color-surface-soft: #EEF4F8;
+  --color-muted: #5C6B7A;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--color-bg);
+  color: var(--color-navy);
+  margin: 0;
+}
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}
