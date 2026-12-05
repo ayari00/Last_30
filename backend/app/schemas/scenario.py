@@ -131,6 +131,37 @@ class AIExplanation(BaseModel):
     why_it_matters: str
     assumptions_used: list[str]
     missing_information: list[str] = Field(default_factory=list)
+    risk_severity: Literal["critical", "high", "moderate", "low"] = "moderate"
+    graph_insight: str = ""
+    cascading_effects: list[str] = Field(default_factory=list)
+    mitigation_actions: list[str] = Field(default_factory=list)
+
+
+class AIScenarioTrajectoryPoint(BaseModel):
+    period_label: str
+    baseline_cash: Decimal
+    stressed_cash: Decimal
+    low_cash: Decimal
+    high_cash: Decimal
+
+
+class AIScenarioBundle(BaseModel):
+    explanation: AIExplanation
+    ai_graph_points: list[AIScenarioTrajectoryPoint] = Field(default_factory=list)
+
+
+class DirectAISimulateRequest(BaseModel):
+    prompt: str = Field(..., min_length=3, max_length=1500)
+    horizon_days: int = Field(default=30, ge=7, le=180)
+    step: Literal["daily", "weekly"] = "daily"
+    as_of_date: date | None = None
+
+
+class DirectAISimulateResponse(BaseModel):
+    status: Literal["simulated", "needs_clarification"]
+    interpreted: AIInterpretedEvent
+    scenario: ScenarioResponse | None = None
+    ai_graph_points: list[AIScenarioTrajectoryPoint] = Field(default_factory=list)
 
 
 class AIExplainRequest(BaseModel):

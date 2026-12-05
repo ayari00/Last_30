@@ -8,7 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from app.schemas.scenario import AIExplanation, AIInterpretedEvent
+from app.schemas.scenario import (
+    AIExplanation,
+    AIInterpretedEvent,
+    AIScenarioBundle,
+    AIScenarioTrajectoryPoint,
+)
 from app.services.ai.base import (
     AIOutputValidationError,
     AIProvider,
@@ -342,3 +347,127 @@ def test_gemini_provider_model_fallback_and_auth_short_circuit() -> None:
             response_model=_PingResponse,
         )
     assert auth_fail_models.attempts == ["gemini-3.8-flash"]
+
+
+def test_direct_ai_simulate_one_step_flow(client: TestClient, monkeypatch) -> None:
+    """Direct ai-simulate interprets text, simulates cash + Monte Carlo sensitivity, and attaches AI deep analysis."""
+    as_of = date(2026, 11, 1)
+    biz = client.post(
+        "/api/businesses",
+        json={
+            "name": "Direct AI Olive Co",
+            "business_type": "cooperative",
+            "currency": "TND",
+            "opening_cash_balance": "5000.00",
+        },
+    ).json()
+    biz_id = biz["id"]
+
+    client.post(
+        f"/api/businesses/{biz_id}/obligations",
+        json={
+            "description": "MedExport shipment",
+            "amount": "8000.00",
+            "currency": "TND",
+            "due_date": (as_of + timedelta(days=10)).isoformat(),
+            "obligation_type": "receivable",
+            "status": "pending",
+            "counterparty": "MedExport",
+        },
+    )
+    client.post(
+        f"/api/businesses/{biz_id}/obligations",
+        json={
+            "description": "AgriSupply bill",
+            "amount": "7000.00",
+            "currency": "TND",
+            "due_date": (as_of + timedelta(days=15)).isoformat(),
+            "obligation_type": "payable",
+            "status": "pending",
+            "counterparty": "AgriSupply",
+        },
+    )
+
+    class _QueuedAIProvider(AIProvider):
+        def __init__(self, responses: list[object]) -> None:
+            self._responses = list(responses)
+
+        @property
+        def provider_name(self) -> str:
+            return "stub-direct"
+
+        @property
+        def model_name(self) -> str:
+            return "stub-model"
+
+        def generate_structured_json(
+            self,
+            system_prompt: str,
+            user_prompt: str,
+            response_model: type[T],
+            image_bytes: bytes | None = None,
+            mime_type: str | None = None,
+        ) -> T:
+            return response_model.model_validate(self._responses.pop(0))
+
+    queued = _QueuedAIProvider(
+        responses=[
+            AIInterpretedEvent(
+                event_type="payment_delay",
+                target_counterparty="MedExport",
+                delay_days=45,
+                confidence="high",
+                needs_clarification=False,
+            ),
+            AIScenarioBundle(
+                explanation=AIExplanation(
+                    summary="A 45-day MedExport delay drops ending cash from 6000.00 TND to -2000.00 TND.",
+                    affected_variables=["MedExport shipment (8000.00 TND)"],
+                    pressure_timing=f"Shortfall starts on {(as_of + timedelta(days=15)).isoformat()}.",
+                    why_it_matters="You miss the AgriSupply bill unless cash arrives sooner.",
+                    assumptions_used=["Explicit scheduled obligations only."],
+                    missing_information=[],
+                    risk_severity="critical",
+                    graph_insight="Normal cash climbs to 6000.00 TND while stressed cash dips below zero on day 15.",
+                    cascading_effects=["Late payment penalty risk with AgriSupply."],
+                    mitigation_actions=["Request a 50% advance from MedExport before day 15."],
+                ),
+                ai_graph_points=[
+                    AIScenarioTrajectoryPoint(
+                        period_label=(as_of + timedelta(days=1)).isoformat(),
+                        baseline_cash="5000.00",
+                        stressed_cash="5000.00",
+                        low_cash="4800.00",
+                        high_cash="5200.00",
+                    ),
+                    AIScenarioTrajectoryPoint(
+                        period_label=(as_of + timedelta(days=30)).isoformat(),
+                        baseline_cash="6000.00",
+                        stressed_cash="-2000.00",
+                        low_cash="-2500.00",
+                        high_cash="1000.00",
+                    ),
+                ],
+            ),
+        ]
+    )
+    monkeypatch.setattr("app.api.scenarios.get_ai_provider", lambda: queued)
+
+    resp = client.post(
+        f"/api/businesses/{biz_id}/scenarios/ai-simulate",
+        json={
+            "prompt": "MedExport delays payment by 45 days",
+            "horizon_days": 30,
+            "step": "daily",
+            "as_of_date": as_of.isoformat(),
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "simulated"
+    assert Decimal(data["scenario"]["scenario_results"]["ending_cash"]) == Decimal("-2000.00")
+    assert data["scenario"]["sensitivity"]["trials"] == 250
+    assert data["scenario"]["ai_explanation"]["risk_severity"] == "critical"
+    assert len(data["scenario"]["ai_explanation"]["cascading_effects"]) == 1
+    assert len(data["scenario"]["ai_explanation"]["mitigation_actions"]) == 1
+    assert len(data["ai_graph_points"]) == 2

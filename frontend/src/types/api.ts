@@ -22,7 +22,7 @@ export interface Business {
 export interface BusinessCreatePayload {
   name: string;
   business_type: BusinessType;
-  industry: string;
+  industry?: string;
   currency: string;
   opening_cash_balance: string;
   opening_balance_date?: string | null;
@@ -405,6 +405,25 @@ export interface AIExplanation {
   why_it_matters: string;
   assumptions_used: string[];
   missing_information: string[];
+  risk_severity?: 'critical' | 'high' | 'moderate' | 'low';
+  graph_insight?: string;
+  cascading_effects?: string[];
+  mitigation_actions?: string[];
+}
+
+export interface AIScenarioTrajectoryPoint {
+  period_label: string;
+  baseline_cash: string;
+  stressed_cash: string;
+  low_cash: string;
+  high_cash: string;
+}
+
+export interface DirectAISimulateResponse {
+  status: 'simulated' | 'needs_clarification';
+  interpreted: AIInterpretedEvent;
+  scenario: Scenario | null;
+  ai_graph_points: AIScenarioTrajectoryPoint[];
 }
 
 export interface Scenario {

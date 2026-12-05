@@ -101,12 +101,24 @@ def interpret_business_event(
         | {ob.category for ob in obligations if ob.category}
     )
 
+    unpaid_items = [
+        f"{tx.description} ({tx.counterparty or 'unknown'}, {tx.amount} {business.currency}, {tx.transaction_type}, due {(tx.due_date or tx.transaction_date).isoformat()}, {tx.payment_status})"
+        for tx in transactions
+        if tx.payment_status != "paid"
+    ] + [
+        f"{ob.description} ({ob.counterparty or 'unknown'}, {ob.amount} {business.currency}, {ob.obligation_type}, due {ob.due_date.isoformat()}, {ob.status})"
+        for ob in obligations
+        if ob.status != "paid"
+    ]
+
     context_prompt = (
         f"Business context: name='{business.name}', type='{business.business_type}', "
-        f"industry='{business.industry}', currency='{business.currency}'.\n"
+        f"currency='{business.currency}', opening_cash='{business.opening_cash_balance}', "
+        f"notes='{business.notes or ''}'.\n"
         f"Known customer names (for matching only): {customers[:15]}\n"
         f"Known supplier names (for matching only): {suppliers[:15]}\n"
-        f"Known categories: {categories[:15]}\n\n"
+        f"Known categories: {categories[:15]}\n"
+        f"Unpaid / pending items: {unpaid_items[:12]}\n\n"
         f"User event description:\n{user_prompt}"
     )
 

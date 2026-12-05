@@ -11,6 +11,7 @@ import type {
   CashFlowResponse,
   ColumnMapping,
   ConfirmedImportRow,
+  DirectAISimulateResponse,
   DocumentConfirmPayload,
   DocumentConfirmResponse,
   EventInterpretResponse,
@@ -232,6 +233,18 @@ export const api = {
     request<Scenario>(`/api/businesses/${businessId}/scenarios`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  directAISimulate: (
+    businessId: number,
+    payload: { prompt: string; horizonDays: number; step: 'daily' | 'weekly' },
+  ) =>
+    request<DirectAISimulateResponse>(`/api/businesses/${businessId}/scenarios/ai-simulate`, {
+      method: 'POST',
+      body: JSON.stringify({
+        prompt: payload.prompt,
+        horizon_days: payload.horizonDays,
+        step: payload.step,
+      }),
     }),
   listScenarios: (businessId: number) =>
     request<Scenario[]>(`/api/businesses/${businessId}/scenarios`),

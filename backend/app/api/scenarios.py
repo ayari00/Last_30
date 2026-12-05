@@ -14,6 +14,8 @@ from app.models.scenario import BusinessEvent, Scenario
 from app.models.transaction import Transaction
 from app.schemas.scenario import (
     AIExplanation,
+    DirectAISimulateRequest,
+    DirectAISimulateResponse,
     EventInterpretRequest,
     EventInterpretResponse,
     ScenarioComparisonDelta,
@@ -24,6 +26,7 @@ from app.schemas.scenario import (
     ScenarioSensitivityBand,
 )
 from app.services.ai.base import AIOutputValidationError, AIProviderUnavailableError
+from app.services.ai.explainer import generate_direct_ai_scenario_bundle
 from app.services.ai.factory import get_ai_provider
 from app.services.financial.calculator import q2
 from app.services.scenarios.interpreter import interpret_business_event
@@ -131,6 +134,125 @@ def interpret_event_route(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except AIOutputValidationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/businesses/{business_id}/scenarios/ai-simulate",
+    response_model=DirectAISimulateResponse,
+)
+def direct_ai_simulate_route(
+    business_id: int,
+    payload: DirectAISimulateRequest,
+    db: Session = Depends(get_db),
+) -> DirectAISimulateResponse:
+    """Interpret natural-language event, simulate cash + Monte Carlo sensitivity, and explain with AI in one call."""
+    business, transactions, obligations = _load_business_context(db, business_id)
+    effective_as_of = payload.as_of_date or date.today()
+
+    try:
+        provider = get_ai_provider()
+        interp_resp = interpret_business_event(
+            provider=provider,
+            business=business,
+            transactions=transactions,
+            obligations=obligations,
+            user_prompt=payload.prompt,
+        )
+    except AIProviderUnavailableError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except AIOutputValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
+    parsed = interp_resp.interpreted
+    # If only customer name was unspecified on a payment delay with delay_days provided, target major_customer directly
+    if (
+        not interp_resp.ready_to_simulate
+        and parsed.event_type == "payment_delay"
+        and parsed.delay_days
+        and parsed.missing_information == ["target_counterparty"]
+    ):
+        parsed.target_counterparty = "major_customer"
+        parsed.missing_information = []
+        parsed.clarification_questions = []
+        parsed.needs_clarification = False
+        interp_resp.ready_to_simulate = True
+
+    if not interp_resp.ready_to_simulate:
+        return DirectAISimulateResponse(
+            status="needs_clarification",
+            interpreted=parsed,
+            scenario=None,
+            ai_graph_points=[],
+        )
+
+    params = ScenarioParameters(
+        event_type=parsed.event_type,
+        target_counterparty=parsed.target_counterparty,
+        target_category=parsed.target_category,
+        direction=parsed.direction,
+        delay_days=parsed.delay_days,
+        percentage_change=parsed.percentage_change,
+        amount_change=parsed.amount_change,
+        start_offset_days=parsed.start_offset_days,
+        duration_days=parsed.duration_days,
+        affected_period=parsed.affected_period,
+    )
+
+    baseline_metrics, stressed_metrics, _delta, assumptions, sensitivity = run_scenario_simulation(
+        business=business,
+        transactions=transactions,
+        obligations=obligations,
+        params=params,
+        as_of_date=effective_as_of,
+        horizon_days=payload.horizon_days,
+        step=payload.step,
+    )
+
+    event = BusinessEvent(
+        business_id=business_id,
+        event_type=params.event_type,
+        description=payload.prompt.strip(),
+        parameters=params.model_dump(mode="json"),
+    )
+    db.add(event)
+    db.flush()
+
+    scenario = Scenario(
+        business_id=business_id,
+        event_id=event.id,
+        scenario_name=payload.prompt.strip()[:80],
+        horizon_days=payload.horizon_days,
+        step=payload.step,
+        assumptions=assumptions,
+        baseline_results=baseline_metrics.model_dump(mode="json"),
+        scenario_results=stressed_metrics.model_dump(mode="json"),
+    )
+    db.add(scenario)
+    db.flush()
+
+    try:
+        bundle = generate_direct_ai_scenario_bundle(
+            provider=provider,
+            business=business,
+            event=event,
+            scenario=scenario,
+            sensitivity=sensitivity,
+        )
+        scenario.ai_explanation = bundle.explanation.model_dump(mode="json")
+        ai_points = bundle.ai_graph_points
+    except (AIProviderUnavailableError, AIOutputValidationError):
+        # Preserve the simulated scenario even if the secondary AI narrative fails transiently
+        ai_points = []
+
+    db.commit()
+    db.refresh(event)
+    db.refresh(scenario)
+    return DirectAISimulateResponse(
+        status="simulated",
+        interpreted=parsed,
+        scenario=_serialize_scenario(scenario, event, sensitivity=sensitivity),
+        ai_graph_points=ai_points,
+    )
 
 
 @router.post(

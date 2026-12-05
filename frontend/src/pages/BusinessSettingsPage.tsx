@@ -83,15 +83,6 @@ const COMMON_CURRENCIES = [
   { code: 'DZD', label: 'DZD — Algerian Dinar' },
 ];
 
-const INDUSTRY_SUGGESTIONS = [
-  'Agriculture',
-  'Food & Beverage',
-  'Retail & E-commerce',
-  'SaaS & Technology',
-  'Manufacturing',
-  'Logistics & Services',
-];
-
 export function BusinessSettingsPage({
   business,
   businesses,
@@ -105,7 +96,6 @@ export function BusinessSettingsPage({
   const [mode, setMode] = useState<'edit' | 'create'>(business ? 'edit' : 'create');
   const [name, setName] = useState(business?.name ?? '');
   const [businessType, setBusinessType] = useState<BusinessType>(business?.business_type ?? 'sme');
-  const [industry, setIndustry] = useState(business?.industry ?? 'general');
 
   const initialCurrency = business?.currency ?? 'TND';
   const isCommonCurrency = COMMON_CURRENCIES.some((c) => c.code === initialCurrency);
@@ -138,7 +128,6 @@ export function BusinessSettingsPage({
     if (nextMode === 'edit' && business) {
       setName(business.name);
       setBusinessType(business.business_type);
-      setIndustry(business.industry);
       const common = COMMON_CURRENCIES.some((c) => c.code === business.currency);
       setCurrencyChoice(common ? business.currency : 'CUSTOM');
       setCustomCurrency(common ? '' : business.currency);
@@ -148,7 +137,6 @@ export function BusinessSettingsPage({
     } else {
       setName('');
       setBusinessType('sme');
-      setIndustry('');
       setCurrencyChoice('TND');
       setCustomCurrency('');
       setOpeningCashBalance('0.00');
@@ -166,7 +154,6 @@ export function BusinessSettingsPage({
       const payload = {
         name: name.trim(),
         business_type: businessType,
-        industry: industry.trim() || 'general',
         currency: effectiveCurrency || 'TND',
         opening_cash_balance: openingCashBalance || '0.00',
         opening_balance_date: openingBalanceDate || null,
@@ -313,38 +300,18 @@ export function BusinessSettingsPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
-                Business Name
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. Atlas Olive Cooperative"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#2463A6]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#5C6B7A] mb-1">Industry</label>
-              <input
-                type="text"
-                required
-                list="industry-suggestions"
-                placeholder="e.g. Agriculture, Retail, SaaS"
-                value={industry}
-                onChange={(e) => setIndustry(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#2463A6]"
-              />
-              <datalist id="industry-suggestions">
-                {INDUSTRY_SUGGESTIONS.map((item) => (
-                  <option key={item} value={item} />
-                ))}
-              </datalist>
-            </div>
+          <div>
+            <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
+              Business Name
+            </label>
+            <input
+              type="text"
+              required
+              placeholder="e.g. Atlas Olive Cooperative"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#2463A6]"
+            />
           </div>
 
           <div className="rounded-xl bg-[#F7F9FB] border border-slate-200 p-4 space-y-4">
@@ -463,7 +430,6 @@ export function BusinessSettingsPage({
                 </div>
                 <div>
                   <h3 className="text-lg font-bold leading-snug">{business.name}</h3>
-                  <p className="text-xs text-slate-300 capitalize">{business.industry}</p>
                 </div>
               </div>
 
