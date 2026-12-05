@@ -14,7 +14,7 @@ from app.services.ai.base import (
     AIProvider,
     AIProviderUnavailableError,
 )
-from app.services.ai.gemini_provider import GeminiAIProvider
+from app.services.ai.gemini_provider import GeminiAIProvider, clear_model_cooldowns
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -310,6 +310,7 @@ def test_gemini_provider_model_fallback_and_auth_short_circuit() -> None:
         def __init__(self, models: object) -> None:
             self.models = models
 
+    clear_model_cooldowns()
     provider = GeminiAIProvider(api_key="test-key", model="gemini-3.8-flash", timeout_seconds=10)
     fallback_models = _FallbackModels()
     provider._client = _FakeClient(fallback_models)
@@ -322,6 +323,16 @@ def test_gemini_provider_model_fallback_and_auth_short_circuit() -> None:
     assert res.ok is True
     assert fallback_models.attempts == ["gemini-3.8-flash", "gemini-3.6-flash"]
 
+    # Subsequent call skips the cooled-down primary model and goes straight to the healthy fallback
+    res2 = provider.generate_structured_json(
+        system_prompt="sys",
+        user_prompt="usr",
+        response_model=_PingResponse,
+    )
+    assert res2.ok is True
+    assert fallback_models.attempts == ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.6-flash"]
+
+    clear_model_cooldowns()
     auth_fail_models = _AuthFailModels()
     provider._client = _FakeClient(auth_fail_models)
     with pytest.raises(AIProviderUnavailableError):

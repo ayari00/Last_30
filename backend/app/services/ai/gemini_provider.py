@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import time
 from typing import TypeVar
 
 from google import genai
@@ -24,6 +25,14 @@ FALLBACK_GEMINI_MODELS = (
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
 )
+
+_MODEL_COOLDOWN_SECONDS = 120.0
+_model_cooldown_until: dict[str, float] = {}
+
+
+def clear_model_cooldowns() -> None:
+    """Reset in-memory Gemini model cooldown state (mainly for deterministic tests)."""
+    _model_cooldown_until.clear()
 
 
 def extract_json_text(raw_text: str) -> str:
@@ -56,8 +65,11 @@ class GeminiAIProvider(AIProvider):
         return self._model
 
     def _candidate_models(self) -> list[str]:
-        candidates = [self._model, *FALLBACK_GEMINI_MODELS]
-        return list(dict.fromkeys(m for m in candidates if m))
+        candidates = list(dict.fromkeys(m for m in (self._model, *FALLBACK_GEMINI_MODELS) if m))
+        now = time.monotonic()
+        healthy = [m for m in candidates if _model_cooldown_until.get(m, 0.0) <= now]
+        cooled = [m for m in candidates if _model_cooldown_until.get(m, 0.0) > now]
+        return [*healthy, *cooled]
 
     def generate_structured_json(
         self,
@@ -76,7 +88,10 @@ class GeminiAIProvider(AIProvider):
 
         response = None
         last_exc: Exception | None = None
-        for model_candidate in self._candidate_models():
+        candidates = self._candidate_models()
+        for idx, model_candidate in enumerate(candidates):
+            has_more_candidates = idx < len(candidates) - 1
+            attempt_timeout = min(self._timeout_seconds, 12) if has_more_candidates else self._timeout_seconds
             try:
                 response = self._client.models.generate_content(
                     model=model_candidate,
@@ -85,8 +100,10 @@ class GeminiAIProvider(AIProvider):
                         system_instruction=system_prompt,
                         temperature=0.1,
                         response_mime_type="application/json",
+                        http_options=types.HttpOptions(timeout=attempt_timeout * 1000),
                     ),
                 )
+                _model_cooldown_until.pop(model_candidate, None)
                 break
             except Exception as exc:
                 last_exc = exc
@@ -100,6 +117,7 @@ class GeminiAIProvider(AIProvider):
                 # Only fall back on upstream overload/timeout/deprecation errors, not auth failures
                 if status_code in (401, 403):
                     break
+                _model_cooldown_until[model_candidate] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
 
         if response is None:
             raise AIProviderUnavailableError(
