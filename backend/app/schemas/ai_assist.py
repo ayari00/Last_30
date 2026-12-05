@@ -75,7 +75,7 @@ AssistantLanguage = Literal["en", "fr", "ar", "tn"]
 
 
 class AIAssistantExplainRequest(BaseModel):
-    page: Literal["dashboard", "decision-lab"] = "dashboard"
+    page: Literal["dashboard", "decision-lab", "interventions", "financial-data", "settings"] = "dashboard"
     language: AssistantLanguage = "en"
     horizon_days: int = Field(default=30, ge=7, le=180)
     step: Literal["daily", "weekly"] = "daily"

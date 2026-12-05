@@ -18,11 +18,12 @@ import type {
   AssistantSettings,
   Business,
 } from '../types/api';
+import type { PageKey } from './Layout';
 import { AvatarCanvas3D } from './AvatarCanvas3D';
 
 interface VoiceAvatarAssistantProps {
-  business: Business;
-  activePage: 'dashboard' | 'decision-lab';
+  business: Business | null;
+  activePage: PageKey;
   scenarioId?: number | null;
   settings: AssistantSettings;
   onUpdateSettings: (next: AssistantSettings) => void;
@@ -35,6 +36,69 @@ const LANG_OPTIONS: { code: AssistantLanguage; short: string; label: string; bcp
   { code: 'ar', short: 'AR', label: 'العربية', bcp47: ['ar-SA', 'ar-EG', 'ar'] },
   { code: 'tn', short: 'TN', label: 'تونسي', bcp47: ['ar-TN', 'ar-DZ', 'ar-MA', 'ar-SA', 'ar'] },
 ];
+
+const PAGE_LABELS: Record<PageKey, string> = {
+  dashboard: 'Resilience Radar',
+  'decision-lab': 'Decision Lab',
+  interventions: 'Action Comparator',
+  'financial-data': 'Financial Data',
+  settings: 'Settings',
+};
+
+const ONBOARDING_BY_LANG: Record<AssistantLanguage, AIAssistantExplainResponse> = {
+  en: {
+    language: 'en',
+    headline: 'Welcome to AHEAD',
+    spoken_script:
+      'Welcome to AHEAD! Start in Business Settings to create your business profile with your currency and starting cash balance, then import your financial data to unlock AI forecasts and simulations.',
+    key_highlights: [
+      'Step 1: Create your business profile in Settings',
+      'Step 2: Import CSV, Excel, or scan an invoice',
+      'Step 3: Explore Resilience Radar, Decision Lab & Action Plans',
+    ],
+    mood: 'analytical',
+    suggested_followups: [],
+  },
+  fr: {
+    language: 'fr',
+    headline: 'Bienvenue sur AHEAD',
+    spoken_script:
+      'Bienvenue sur AHEAD ! Commencez dans Paramètres pour créer votre profil d’entreprise avec votre devise et votre solde initial, puis importez vos données pour activer les prévisions IA.',
+    key_highlights: [
+      'Étape 1 : Créer votre profil dans Paramètres',
+      'Étape 2 : Importer un fichier CSV, Excel ou une facture',
+      'Étape 3 : Analyser les risques et plans d’action par IA',
+    ],
+    mood: 'analytical',
+    suggested_followups: [],
+  },
+  ar: {
+    language: 'ar',
+    headline: 'مرحباً بك في AHEAD',
+    spoken_script:
+      'مرحباً بك في منصة AHEAD. ابدأ من إعدادات النشاط بإنشاء ملف شركتك وتحديد العملة والرصيد الافتتاحي، ثم أضف معاملاتك المالية لتفعيل التحليل والتوقعات بالذكاء الاصطناعي.',
+    key_highlights: [
+      'الخطوة 1: إنشاء ملف الشركة في الإعدادات',
+      'الخطوة 2: استيراد البيانات المالية أو الفواتير',
+      'الخطوة 3: استعراض رادار المخاطر وخطط الإنقاذ',
+    ],
+    mood: 'analytical',
+    suggested_followups: [],
+  },
+  tn: {
+    language: 'tn',
+    headline: 'مرحبا بيك في AHEAD',
+    spoken_script:
+      'مرحبا بيك في منصة AHEAD. ابدأ من إعدادات الشركة، اعمل بروفايل بالعملة والرصيد اللي عندك توّا، وبعدها صبّ المعطيات المالية متاعك باش الذكاء الاصطناعي يفسّرلك المخاطر ويعطيك الحلول.',
+    key_highlights: [
+      'المرحلة 1: اعمل بروفايل للشركة متاعك',
+      'المرحلة 2: دخّل الفواتير ولا ملف الإكسيل',
+      'المرحلة 3: شوف التوقعات واختبر خطط الإنقاذ',
+    ],
+    mood: 'analytical',
+    suggested_followups: [],
+  },
+};
 
 const UI_COPY: Record<
   AssistantLanguage,
@@ -51,7 +115,7 @@ const UI_COPY: Record<
     thinking: 'Thinking...',
     placeholder: 'Ask me anything about this page...',
     orbHint: 'AHEAD 3D Voice',
-    readyPrompt: 'Click "Explain This Page" and I will walk you through every metric, graph, and risk.',
+    readyPrompt: 'Click "Explain This Page" and I will walk you through everything on screen.',
   },
   fr: {
     explainBtn: 'Expliquer cette page',
@@ -65,14 +129,14 @@ const UI_COPY: Record<
     thinking: 'جارٍ التحليل...',
     placeholder: 'اسألني أي سؤال حول هذه الصفحة...',
     orbHint: 'مساعد AHEAD ثلاثي الأبعاد',
-    readyPrompt: 'اضغط على "اشرح هذه الصفحة" وسأشرح لك الأرقام والرسوم البيانية والمخاطر بالصوت.',
+    readyPrompt: 'اضغط على "اشرح هذه الصفحة" وسأشرح لك كل التفاصيل بالصوت.',
   },
   tn: {
     explainBtn: 'فسّرلي الصفحة هاذي',
     thinking: 'نحلّل في المعطيات...',
     placeholder: 'اسألني أي حاجة على الصفحة هاذي...',
     orbHint: 'مساعد AHEAD بالصوت',
-    readyPrompt: 'انزل على "فسّرلي الصفحة هاذي" وتو نفسّرلك الأرقام والغرافيك والمخاطر خطوة بخطوة.',
+    readyPrompt: 'انزل على "فسّرلي الصفحة هاذي" وتو نفسّرلك كل شي بالصوت خطوة بخطوة.',
   },
 };
 
@@ -91,7 +155,9 @@ function pickVoiceForLanguage(lang: AssistantLanguage): SpeechSynthesisVoice | n
   for (const prefix of prefixes) {
     const exact = voices.find((v) => v.lang.toLowerCase() === prefix.toLowerCase());
     if (exact) return exact;
-    const partial = voices.find((v) => v.lang.toLowerCase().startsWith(prefix.toLowerCase().slice(0, 2)));
+    const partial = voices.find((v) =>
+      v.lang.toLowerCase().startsWith(prefix.toLowerCase().slice(0, 2)),
+    );
     if (partial) return partial;
   }
   return voices[0] ?? null;
@@ -127,7 +193,7 @@ export function VoiceAvatarAssistant({
   const [error, setError] = useState<string | null>(null);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
 
-  const lastAutoScenarioRef = useRef<number | null>(null);
+  const lastAutoKeyRef = useRef<string | null>(null);
   const lastTriggerRef = useRef<number>(triggerNonce);
 
   const stopSpeech = useCallback(() => {
@@ -169,13 +235,20 @@ export function VoiceAvatarAssistant({
       if (opts?.autoOpen) {
         setExpanded(true);
       }
+      if (!business) {
+        const welcome = ONBOARDING_BY_LANG[targetLang];
+        setBriefing(welcome);
+        speakText(welcome.spoken_script, targetLang);
+        return;
+      }
       setThinking(true);
       setError(null);
       try {
         const res = await api.explainWithAssistant(business.id, {
           page: activePage,
           language: targetLang,
-          scenarioId: activePage === 'decision-lab' ? scenarioId : null,
+          scenarioId:
+            activePage === 'decision-lab' || activePage === 'interventions' ? scenarioId : null,
           question: opts?.customQuestion,
         });
         setBriefing(res);
@@ -189,7 +262,7 @@ export function VoiceAvatarAssistant({
         setThinking(false);
       }
     },
-    [activePage, business.id, scenarioId, settings.language, speakText],
+    [activePage, business, scenarioId, settings.language, speakText],
   );
 
   useEffect(() => {
@@ -213,12 +286,15 @@ export function VoiceAvatarAssistant({
   }, [triggerNonce, settings.enabled, requestBriefing]);
 
   useEffect(() => {
-    if (!settings.enabled || !settings.autoSpeak) return;
-    if (activePage === 'decision-lab' && scenarioId && scenarioId !== lastAutoScenarioRef.current) {
-      lastAutoScenarioRef.current = scenarioId;
-      void Promise.resolve().then(() => requestBriefing({ autoOpen: true }));
+    if (!settings.enabled || !settings.autoSpeak || !business) return;
+    if ((activePage === 'decision-lab' || activePage === 'interventions') && scenarioId) {
+      const key = `${activePage}:${scenarioId}`;
+      if (key !== lastAutoKeyRef.current) {
+        lastAutoKeyRef.current = key;
+        void Promise.resolve().then(() => requestBriefing({ autoOpen: true }));
+      }
     }
-  }, [activePage, scenarioId, settings.autoSpeak, settings.enabled, requestBriefing]);
+  }, [activePage, business, scenarioId, settings.autoSpeak, settings.enabled, requestBriefing]);
 
   if (!settings.enabled) {
     return null;
@@ -304,19 +380,24 @@ export function VoiceAvatarAssistant({
   }
 
   return (
-    <div className="no-print fixed bottom-5 right-5 z-40 w-[23rem] max-w-[calc(100vw-2rem)] rounded-2xl bg-[#0E1A2B] text-white shadow-2xl border border-white/15 overflow-hidden flex flex-col">
+    <div className="no-print fixed bottom-5 right-5 z-40 w-[23.5rem] max-w-[calc(100vw-2rem)] rounded-2xl bg-[#0E1A2B] text-white shadow-2xl border border-white/15 overflow-hidden flex flex-col">
       {/* 3D Hologram Stage Header */}
       <div className="relative bg-gradient-to-b from-[#14243A] to-[#0B1524] border-b border-white/10">
         <div className="flex items-center justify-between px-4 pt-3 pb-1">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold tracking-wide text-white">AHEAD 3D Advisor</span>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs font-bold tracking-wide text-white truncate">
+              AHEAD 3D Advisor
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-medium text-slate-200 truncate">
+              {PAGE_LABELS[activePage]}
+            </span>
             <span
-              className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${moodStyle.badgeClass}`}
+              className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${moodStyle.badgeClass}`}
             >
               {moodStyle.text}
             </span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -343,9 +424,18 @@ export function VoiceAvatarAssistant({
           </div>
         </div>
 
-        {/* Interactive Three.js 3D Avatar */}
-        <div className="h-40 w-full">
+        {/* Interactive Three.js 3D Avatar Stage */}
+        <div className="relative h-44 w-full">
           <AvatarCanvas3D mood={activeMood} speaking={speaking} thinking={thinking} />
+          {speaking && (
+            <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 flex items-end gap-1 h-4">
+              <span className="w-1 bg-[#148A83] rounded-full animate-pulse h-2" />
+              <span className="w-1 bg-sky-400 rounded-full animate-pulse h-4" />
+              <span className="w-1 bg-[#148A83] rounded-full animate-pulse h-3" />
+              <span className="w-1 bg-sky-400 rounded-full animate-pulse h-4" />
+              <span className="w-1 bg-[#148A83] rounded-full animate-pulse h-2" />
+            </div>
+          )}
         </div>
 
         {/* Multilingual Switcher */}

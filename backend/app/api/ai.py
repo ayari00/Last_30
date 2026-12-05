@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.business import Business
+from app.models.intervention import Intervention
 from app.models.obligation import FinancialObligation
 from app.models.scenario import BusinessEvent, Scenario
 from app.models.transaction import Transaction
@@ -310,10 +311,18 @@ def ai_assistant_explain_route(
 
     scenario: Scenario | None = None
     event: BusinessEvent | None = None
+    interventions: list[Intervention] = []
     if payload.scenario_id is not None:
         scenario = db.get(Scenario, payload.scenario_id)
         if scenario is not None and scenario.business_id == business_id:
             event = db.get(BusinessEvent, scenario.event_id)
+            interventions = list(
+                db.scalars(
+                    select(Intervention)
+                    .where(Intervention.scenario_id == scenario.id)
+                    .order_by(Intervention.id.asc())
+                ).all()
+            )
         else:
             scenario = None
 
@@ -331,6 +340,7 @@ def ai_assistant_explain_route(
             language=payload.language,
             scenario=scenario,
             event=event,
+            interventions=interventions,
             question=payload.question,
         )
     except AIProviderUnavailableError as exc:

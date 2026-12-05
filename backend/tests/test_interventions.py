@@ -5,7 +5,13 @@ from decimal import Decimal
 
 from fastapi.testclient import TestClient
 
-from app.schemas.intervention import AIInterventionRecommendation
+from app.schemas.intervention import (
+    AIInterventionRecommendation,
+    AIProposedInterventionSpec,
+    AIProposedStrategyPlan,
+    InterventionParameters,
+)
+from app.services.ai.base import AIProvider
 from test_scenarios_and_ai import StubAIProvider
 
 
@@ -177,3 +183,92 @@ def test_interventions_supplier_delay_customer_advance_expense_cut_and_compariso
     assert ai_resp.status_code == 200
     assert ai_resp.json()["strongest_option_name"] == "Delay ClayCo 20 days"
     assert '"ending_cash": "1000.00"' in rec_stub.last_user_prompt
+
+
+def test_ai_optimize_interventions_proposes_simulates_and_ranks(
+    client: TestClient, monkeypatch
+) -> None:
+    """AI optimize generates tailored strategies, runs deterministic simulation on each, and ranks them."""
+    _biz_id, scenario_id, as_of = _seed_stressed_scenario(client)
+
+    class _QueuedOptimizeProvider(AIProvider):
+        def __init__(self, responses: list[object]) -> None:
+            self._responses = list(responses)
+
+        @property
+        def provider_name(self) -> str:
+            return "stub-opt"
+
+        @property
+        def model_name(self) -> str:
+            return "stub-model"
+
+        def generate_structured_json(
+            self,
+            system_prompt: str,
+            user_prompt: str,
+            response_model,
+            image_bytes: bytes | None = None,
+            mime_type: str | None = None,
+        ):
+            return response_model.model_validate(self._responses.pop(0))
+
+    queued = _QueuedOptimizeProvider(
+        responses=[
+            AIProposedStrategyPlan(
+                strategies=[
+                    AIProposedInterventionSpec(
+                        name="Defer ClayCo 20 days",
+                        rationale="Pushes the 8000 TND payable past the 30-day cliff.",
+                        parameters=InterventionParameters(
+                            intervention_type="delay_supplier_payment",
+                            days_shifted=20,
+                            target_counterparty="ClayCo",
+                        ),
+                    ),
+                    AIProposedInterventionSpec(
+                        name="AI Rescue Bundle (Advance + Defer)",
+                        rationale="Combines 30% ExportBuyer advance with 20d ClayCo deferral.",
+                        parameters=InterventionParameters(intervention_type="combined_bundle"),
+                        bundle_actions=[
+                            InterventionParameters(
+                                intervention_type="request_customer_advance",
+                                percentage="30",
+                                advance_offset_days=3,
+                            ),
+                            InterventionParameters(
+                                intervention_type="delay_supplier_payment",
+                                days_shifted=20,
+                            ),
+                        ],
+                    ),
+                ]
+            ),
+            AIInterventionRecommendation(
+                strongest_option_name="AI Rescue Bundle (Advance + Defer)",
+                numerical_rationale="Combining customer advance and supplier deferral raises ending cash to 4000.00 TND.",
+                trade_off_analysis=["Requires both buyer advance and supplier agreement."],
+                missing_information=[],
+                additional_suggested_actions=["Keep marketing cut as backup."],
+                disclaimer="Decision-support only.",
+                graph_insight="Both options lift the stressed curve above zero across the 30-day window.",
+                survival_verdict="AI Rescue Bundle eliminates the shortfall completely.",
+                recommended_execution_steps=["Call ClayCo today to defer 20 days."],
+            ),
+        ]
+    )
+    monkeypatch.setattr("app.api.interventions.get_ai_provider", lambda: queued)
+
+    resp = client.post(
+        f"/api/scenarios/{scenario_id}/interventions/ai-optimize",
+        json={"as_of_date": as_of.isoformat(), "replace_existing": True},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["comparison"]["interventions"]) == 2
+    assert body["recommendation"]["strongest_option_name"] == "AI Rescue Bundle (Advance + Defer)"
+    assert body["recommendation"]["survival_verdict"] == "AI Rescue Bundle eliminates the shortfall completely."
+    best_id = body["comparison"]["numerically_strongest_intervention_id"]
+    best_item = next(i for i in body["comparison"]["interventions"] if i["id"] == best_id)
+    assert best_item["name"] == "AI Rescue Bundle (Advance + Defer)"
+    assert Decimal(best_item["calculated_results"]["projection_metrics"]["ending_cash"]) == Decimal("6000.00")

@@ -3,6 +3,7 @@
 import json
 
 from app.models.business import Business
+from app.models.intervention import Intervention
 from app.models.obligation import FinancialObligation
 from app.models.scenario import BusinessEvent, Scenario
 from app.models.transaction import Transaction
@@ -284,6 +285,7 @@ def generate_multilingual_assistant_explanation(
     language: AssistantLanguage,
     scenario: Scenario | None = None,
     event: BusinessEvent | None = None,
+    interventions: list[Intervention] | None = None,
     question: str | None = None,
 ) -> AIAssistantExplainResponse:
     """Generate a multilingual natural-language voice-over briefing for the 3D AI Avatar."""
@@ -372,6 +374,35 @@ def generate_multilingual_assistant_explanation(
             "ai_explanation": scenario.ai_explanation,
         }
 
+    if interventions:
+        payload["simulated_interventions"] = [
+            {
+                "name": it.name,
+                "type": it.intervention_type,
+                "ending_cash": it.calculated_results["projection_metrics"]["ending_cash"],
+                "lowest_cash": it.calculated_results["projection_metrics"]["lowest_cash"],
+                "gain_vs_stressed": it.calculated_results["impact"]["cash_improvement_vs_stressed"],
+                "trade_offs": it.trade_offs,
+            }
+            for it in interventions
+        ]
+
+    if page == "financial-data":
+        payload["ledger_overview"] = {
+            "total_transactions": len(transactions),
+            "paid_count": sum(1 for tx in transactions if tx.payment_status == "paid"),
+            "unpaid_or_overdue_count": sum(1 for tx in transactions if tx.payment_status != "paid"),
+            "obligations_count": len(obligations),
+        }
+    elif page == "settings":
+        payload["profile_setup"] = {
+            "business_name": business.name,
+            "business_type": business.business_type,
+            "currency": business.currency,
+            "opening_cash_balance": str(business.opening_cash_balance),
+            "notes": business.notes,
+        }
+
     if question and question.strip():
         payload["user_question"] = question.strip()
 
@@ -382,8 +413,13 @@ def generate_multilingual_assistant_explanation(
         "CRITICAL VOICE-OVER RULES:\n"
         "1. Write 'spoken_script' as 4 to 6 natural, warm spoken sentences meant to be read aloud by a voice synthesizer "
         "(NO markdown bullets, NO asterisks, NO emojis, NO JSON).\n"
-        "2. Explain everything visible on the active_page (cash position, graphs/trajectory, key risks, and if on decision-lab, "
-        "explain the simulated what-if scenario impact, timing, and top recommendation). If user_question is provided, answer it directly.\n"
+        "2. Explain everything visible on the active_page: "
+        "'dashboard' (Resilience Radar cash, forecast graphs, risks), "
+        "'decision-lab' (the active what-if scenario impact, Monte Carlo sensitivity, timing), "
+        "'interventions' (Intervention Comparator options, strongest rescue plan, trade-offs), "
+        "'financial-data' (uploaded ledgers, unpaid bills/invoices, data quality), or "
+        "'settings' (business profile, starting cash, AI voice controls). "
+        "If user_question is provided, answer it directly.\n"
         "3. Cite ONLY exact numbers, counterparties, and dates present in the supplied JSON.\n"
         "4. Return 'key_highlights' (3 short bullet strings), 'mood' ('calm' | 'analytical' | 'caution' | 'critical'), "
         "and 'suggested_followups' (2-3 short questions the user can ask next in the same language).\n"

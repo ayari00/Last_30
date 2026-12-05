@@ -186,6 +186,9 @@ export function App() {
             <InterventionsPage
               business={selectedBusiness}
               initialScenarioId={selectedScenarioId}
+              onActiveScenarioChange={setSelectedScenarioId}
+              assistantEnabled={assistantSettings.enabled}
+              onTriggerVoiceAssistant={() => setAssistantTriggerNonce((n) => n + 1)}
             />
           )}
           {activePage === 'financial-data' && (
@@ -238,16 +241,20 @@ export function App() {
         </>
       )}
 
-      {selectedBusiness && (activePage === 'dashboard' || activePage === 'decision-lab') && (
-        <VoiceAvatarAssistant
-          business={selectedBusiness}
-          activePage={activePage}
-          scenarioId={activePage === 'decision-lab' ? labActiveScenarioId : null}
-          settings={assistantSettings}
-          onUpdateSettings={updateAssistantSettings}
-          triggerNonce={assistantTriggerNonce}
-        />
-      )}
+      <VoiceAvatarAssistant
+        business={selectedBusiness}
+        activePage={activePage}
+        scenarioId={
+          activePage === 'decision-lab'
+            ? labActiveScenarioId
+            : activePage === 'interventions'
+              ? selectedScenarioId
+              : null
+        }
+        settings={assistantSettings}
+        onUpdateSettings={updateAssistantSettings}
+        triggerNonce={assistantTriggerNonce}
+      />
     </Layout>
   );
 }

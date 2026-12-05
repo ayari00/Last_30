@@ -536,6 +536,14 @@ export interface AIInterventionRecommendation {
   missing_information: string[];
   additional_suggested_actions: string[];
   disclaimer: string;
+  graph_insight?: string;
+  survival_verdict?: string;
+  recommended_execution_steps?: string[];
+}
+
+export interface AIOptimizeResponse {
+  comparison: InterventionListResponse;
+  recommendation: AIInterventionRecommendation;
 }
 
 export interface ExtractedInvoiceData {

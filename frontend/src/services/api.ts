@@ -3,6 +3,7 @@ import type {
   AIExplanation,
   AIForecastReview,
   AIInterventionRecommendation,
+  AIOptimizeResponse,
   AIRadarBrief,
   AIRadarDashboardResponse,
   AIScenarioSuggestionsResponse,
@@ -284,6 +285,11 @@ export const api = {
         body: JSON.stringify({ consent_to_send_to_ai: consentToSendToAi }),
       },
     ),
+  aiOptimizeInterventions: (scenarioId: number, replaceExisting = false) =>
+    request<AIOptimizeResponse>(`/api/scenarios/${scenarioId}/interventions/ai-optimize`, {
+      method: 'POST',
+      body: JSON.stringify({ replace_existing: replaceExisting }),
+    }),
 
   listDocuments: (businessId: number) =>
     request<ImportedDocument[]>(`/api/businesses/${businessId}/documents`),
@@ -359,7 +365,7 @@ export const api = {
   explainWithAssistant: (
     businessId: number,
     payload: {
-      page: 'dashboard' | 'decision-lab';
+      page: 'dashboard' | 'decision-lab' | 'interventions' | 'financial-data' | 'settings';
       language: AssistantLanguage;
       horizonDays?: number;
       step?: 'daily' | 'weekly';

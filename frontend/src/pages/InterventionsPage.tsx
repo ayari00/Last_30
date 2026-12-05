@@ -1,12 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Award,
   CalendarCheck,
+  CheckCircle2,
   GitCompare,
-  Layers,
   PlusCircle,
   Printer,
+  RefreshCw,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -24,7 +26,6 @@ import {
 import { api } from '../services/api';
 import type {
   AIInterventionRecommendation,
-  AIStatus,
   Business,
   InterventionCatalogItem,
   InterventionListResponse,
@@ -37,25 +38,33 @@ import { formatMoney, formatShortDate, formatSignedMoney } from '../utils/format
 interface InterventionsPageProps {
   business: Business | null;
   initialScenarioId?: number | null;
+  onActiveScenarioChange?: (scenarioId: number | null) => void;
+  assistantEnabled?: boolean;
+  onTriggerVoiceAssistant?: () => void;
 }
 
 const LINE_COLORS = ['#2463A6', '#D97706', '#7C3AED', '#0284C7', '#0F766E'];
 
-export function InterventionsPage({ business, initialScenarioId }: InterventionsPageProps) {
+export function InterventionsPage({
+  business,
+  initialScenarioId,
+  onActiveScenarioChange,
+  assistantEnabled = false,
+  onTriggerVoiceAssistant,
+}: InterventionsPageProps) {
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [selectedScenarioId, setSelectedScenarioId] = useState<number | null>(
     initialScenarioId ?? null,
   );
   const [catalog, setCatalog] = useState<InterventionCatalogItem[]>([]);
   const [comparison, setComparison] = useState<InterventionListResponse | null>(null);
-  const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
   const [aiRecommendation, setAiRecommendation] = useState<AIInterventionRecommendation | null>(
     null,
   );
-  const [consentToAi, setConsentToAi] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [showManualBuilder, setShowManualBuilder] = useState(false);
 
-  // Builder form
+  // Optional manual builder form
   const [interventionType, setInterventionType] =
     useState<InterventionType>('delay_supplier_payment');
   const [customName, setCustomName] = useState('');
@@ -68,9 +77,26 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
   const [financingCostPct, setFinancingCostPct] = useState('4');
 
   const [busy, setBusy] = useState(false);
+  const [optimizing, setOptimizing] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bundleQueue, setBundleQueue] = useState<InterventionParameters[]>([]);
+
+  const autoOptimizedScenariosRef = useRef<Set<number>>(new Set());
+
+  const runAiOptimize = useCallback(async (scenarioId: number, replaceExisting = false) => {
+    setError(null);
+    setOptimizing(true);
+    try {
+      const res = await api.aiOptimizeInterventions(scenarioId, replaceExisting);
+      setComparison(res.comparison);
+      setAiRecommendation(res.recommendation);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'AI optimization failed.');
+    } finally {
+      setOptimizing(false);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -78,13 +104,8 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
 
     async function loadBase() {
       try {
-        const [cat, status] = await Promise.all([
-          api.getInterventionCatalog(),
-          api.getAIStatus(),
-        ]);
-        if (!active) return;
-        setCatalog(cat);
-        setAiStatus(status);
+        const cat = await api.getInterventionCatalog();
+        if (active) setCatalog(cat);
       } catch {
         if (active) setCatalog([]);
       }
@@ -93,6 +114,7 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
         if (active) {
           setScenarios([]);
           setSelectedScenarioId(null);
+          onActiveScenarioChange?.(null);
         }
         return;
       }
@@ -101,15 +123,16 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
         const list = await api.listScenarios(bizId);
         if (!active) return;
         setScenarios(list);
-        if (initialScenarioId && list.some((s) => s.id === initialScenarioId)) {
-          setSelectedScenarioId(initialScenarioId);
-        } else if (list.length > 0) {
-          setSelectedScenarioId((prev) =>
-            prev && list.some((s) => s.id === prev) ? prev : list[0].id,
-          );
-        } else {
-          setSelectedScenarioId(null);
-        }
+        setSelectedScenarioId((prev) => {
+          const nextId =
+            initialScenarioId && list.some((s) => s.id === initialScenarioId)
+              ? initialScenarioId
+              : prev && list.some((s) => s.id === prev)
+                ? prev
+                : (list[0]?.id ?? null);
+          onActiveScenarioChange?.(nextId);
+          return nextId;
+        });
       } catch {
         if (active) setScenarios([]);
       }
@@ -119,7 +142,7 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
     return () => {
       active = false;
     };
-  }, [business?.id, initialScenarioId]);
+  }, [business?.id, initialScenarioId, onActiveScenarioChange]);
 
   useEffect(() => {
     let active = true;
@@ -130,7 +153,42 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
       }
       try {
         const res = await api.listInterventions(selectedScenarioId);
-        if (active) setComparison(res);
+        if (!active) return;
+        setComparison(res);
+
+        // If no interventions exist yet for this scenario, automatically run AI optimization
+        if (
+          res.interventions.length === 0 &&
+          !autoOptimizedScenariosRef.current.has(selectedScenarioId)
+        ) {
+          autoOptimizedScenariosRef.current.add(selectedScenarioId);
+          setOptimizing(true);
+          try {
+            const opt = await api.aiOptimizeInterventions(selectedScenarioId, false);
+            if (active) {
+              setComparison(opt.comparison);
+              setAiRecommendation(opt.recommendation);
+            }
+          } catch (optErr) {
+            if (active) {
+              setError(
+                optErr instanceof Error ? optErr.message : 'AI strategy discovery failed.',
+              );
+            }
+          } finally {
+            if (active) setOptimizing(false);
+          }
+        } else if (res.interventions.length > 0 && !aiRecommendation) {
+          setAiBusy(true);
+          try {
+            const rec = await api.compareInterventionsWithAI(selectedScenarioId, true);
+            if (active) setAiRecommendation(rec);
+          } catch {
+            // Leave comparison table visible even if AI recommendation transiently fails
+          } finally {
+            if (active) setAiBusy(false);
+          }
+        }
       } catch {
         if (active) setComparison(null);
       }
@@ -139,7 +197,7 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
     return () => {
       active = false;
     };
-  }, [selectedScenarioId, refreshTick]);
+  }, [selectedScenarioId, refreshTick, aiRecommendation]);
 
   if (!business) {
     return (
@@ -162,43 +220,15 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
           </div>
         </div>
         <p className="text-sm text-[#5C6B7A]">
-          No scenarios have been simulated yet. Run a scenario in{' '}
+          No scenarios have been simulated yet. Run a stress test in{' '}
           <span className="font-semibold text-[#14243A]">What-if Decision Lab</span> first, then
-          return here to compare corrective actions side-by-side.
+          return here to let AI generate and rank corrective action plans.
         </p>
       </div>
     );
   }
 
   const activeCatalogItem = catalog.find((c) => c.intervention_type === interventionType) ?? null;
-
-  async function applyPreset(
-    presetType: InterventionType,
-    presetName: string,
-    opts: { days?: number; pct?: string; amount?: string },
-  ) {
-    if (!selectedScenarioId) return;
-    setError(null);
-    setBusy(true);
-    try {
-      await api.createIntervention(selectedScenarioId, {
-        name: presetName,
-        parameters: {
-          intervention_type: presetType,
-          days_shifted: opts.days ?? null,
-          percentage: opts.pct ?? null,
-          fixed_amount: opts.amount ?? null,
-          advance_offset_days: 3,
-        },
-      });
-      setAiRecommendation(null);
-      setRefreshTick((t) => t + 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to simulate intervention.');
-    } finally {
-      setBusy(false);
-    }
-  }
 
   function buildCurrentParams(): InterventionParameters {
     return {
@@ -221,39 +251,6 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
           ? financingCostPct
           : null,
     };
-  }
-
-  async function applySurvivalBundlePreset() {
-    if (!selectedScenarioId) return;
-    setError(null);
-    setBusy(true);
-    try {
-      await api.createIntervention(selectedScenarioId, {
-        name: 'Combined Survival Bundle (Advance + Defer + Cut)',
-        parameters: { intervention_type: 'combined_bundle' },
-        bundle_actions: [
-          {
-            intervention_type: 'request_customer_advance',
-            percentage: '25',
-            advance_offset_days: 3,
-          },
-          {
-            intervention_type: 'delay_supplier_payment',
-            days_shifted: 20,
-          },
-          {
-            intervention_type: 'reduce_discretionary_expenses',
-            percentage: '15',
-          },
-        ],
-      });
-      setAiRecommendation(null);
-      setRefreshTick((t) => t + 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to simulate bundle.');
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function handleSimulateQueueBundle() {
@@ -314,7 +311,7 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
     setError(null);
     setAiBusy(true);
     try {
-      const rec = await api.compareInterventionsWithAI(selectedScenarioId, consentToAi);
+      const rec = await api.compareInterventionsWithAI(selectedScenarioId, true);
       setAiRecommendation(rec);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'AI comparison failed.');
@@ -348,17 +345,18 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
         <div>
           <h1 className="text-2xl font-bold text-[#14243A]">Intervention Comparator</h1>
           <p className="text-sm text-[#5C6B7A]">
-            Test corrective actions against a stressed scenario and weigh financial gains vs.
-            trade-offs.
+            AI-discovered rescue strategies and action-plan ranking tailored to {business.name}.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <label className="text-xs font-medium text-[#5C6B7A]">Scenario:</label>
           <select
             value={selectedScenarioId ?? ''}
             onChange={(e) => {
-              setSelectedScenarioId(Number(e.target.value));
+              const nextId = Number(e.target.value);
+              setSelectedScenarioId(nextId);
+              onActiveScenarioChange?.(nextId);
               setAiRecommendation(null);
             }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
@@ -371,12 +369,30 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
           </select>
           <button
             type="button"
+            onClick={() => setShowManualBuilder((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-[#14243A] hover:bg-slate-50 cursor-pointer"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            {showManualBuilder ? 'Hide Manual Builder' : 'Add Custom Action'}
+          </button>
+          <button
+            type="button"
             onClick={() => window.print()}
             className="no-print inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#EEF4F8] text-[#2463A6] text-xs font-medium hover:bg-slate-200 cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5" />
             Export Brief
           </button>
+          {assistantEnabled && onTriggerVoiceAssistant && (
+            <button
+              type="button"
+              onClick={onTriggerVoiceAssistant}
+              className="no-print inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#14243A] text-white text-xs font-medium hover:bg-[#1e3454] cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#148A83]" />
+              3D Voice Explain
+            </button>
+          )}
         </div>
       </div>
 
@@ -387,267 +403,277 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
         </div>
       )}
 
-      <form
-        onSubmit={handleAddIntervention}
-        className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-2xs"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* AI Strategy Discovery Hero Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
+        <div className="flex items-start gap-3">
+          <div className="h-10 w-10 rounded-lg bg-[#EEF4F8] text-[#2463A6] flex items-center justify-center shrink-0">
+            <Sparkles className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-[#14243A]">
+              AI Rescue Strategy Optimizer
+            </h2>
+            <p className="text-xs text-[#5C6B7A] mt-0.5">
+              Gemini designs tailored supplier, customer, cost, and combined rescue plans from your
+              real ledger, simulates each trajectory, and ranks the best survival strategy.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {selectedScenarioId && (
+            <button
+              type="button"
+              disabled={optimizing}
+              onClick={() => void runAiOptimize(selectedScenarioId, true)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#2463A6] text-white text-xs font-semibold hover:bg-[#1b4e84] disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${optimizing ? 'animate-spin' : ''}`} />
+              {optimizing ? 'AI Optimizing Strategies...' : 'AI Auto-Find Best Plan'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {showManualBuilder && (
+        <form
+          onSubmit={handleAddIntervention}
+          className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-2xs"
+        >
           <div className="flex items-center gap-2 text-base font-semibold text-[#14243A]">
             <PlusCircle className="h-4 w-4 text-[#148A83]" />
-            <h2>Simulate an Intervention</h2>
+            <h2>Add Custom Action</h2>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void applyPreset('delay_supplier_payment', 'Delay supplier +20 days', { days: 20 })
-              }
-              className="text-xs px-2.5 py-1 rounded-full bg-[#EEF4F8] text-[#2463A6] hover:bg-slate-200 cursor-pointer"
-            >
-              + Delay supplier 20d
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void applyPreset('request_customer_advance', '30% customer advance', { pct: '30' })
-              }
-              className="text-xs px-2.5 py-1 rounded-full bg-[#EEF4F8] text-[#2463A6] hover:bg-slate-200 cursor-pointer"
-            >
-              + 30% customer advance
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void applyPreset('reduce_discretionary_expenses', 'Cut discretionary 15%', {
-                  pct: '15',
-                })
-              }
-              className="text-xs px-2.5 py-1 rounded-full bg-[#EEF4F8] text-[#2463A6] hover:bg-slate-200 cursor-pointer"
-            >
-              + Cut discretionary 15%
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void applySurvivalBundlePreset()}
-              className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[#14243A] text-white hover:bg-[#1e3454] cursor-pointer"
-            >
-              <Layers className="h-3 w-3" />
-              + Survival Bundle
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
-              Intervention Type
-            </label>
-            <select
-              value={interventionType}
-              onChange={(e) => setInterventionType(e.target.value as InterventionType)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              {catalog.map((item) => (
-                <option key={item.intervention_type} value={item.intervention_type}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="md:col-span-2">
-            <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
-              Label (Optional)
-            </label>
-            <input
-              type="text"
-              placeholder={activeCatalogItem?.label ?? 'e.g. Move supplier payment +20 days'}
-              value={customName}
-              onChange={(e) => setCustomName(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-
-          {activeCatalogItem?.supports_days_shifted && (
-            <div>
-              <label className="block text-xs font-medium text-[#5C6B7A] mb-1">Days Shifted</label>
-              <input
-                type="number"
-                min="1"
-                value={daysShifted}
-                onChange={(e) => setDaysShifted(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-          )}
-
-          {activeCatalogItem?.supports_percentage && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
-                Percentage (%)
+                Action Type
               </label>
-              <input
-                type="number"
-                step="0.5"
-                min="1"
-                max="100"
-                value={percentage}
-                onChange={(e) => setPercentage(e.target.value)}
+              <select
+                value={interventionType}
+                onChange={(e) => setInterventionType(e.target.value as InterventionType)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+              >
+                {catalog.map((item) => (
+                  <option key={item.intervention_type} value={item.intervention_type}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
             </div>
-          )}
 
-          {activeCatalogItem?.supports_fixed_amount && (
-            <div>
+            <div className="md:col-span-2">
               <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
-                Amount ({business.currency})
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="1"
-                value={fixedAmount}
-                onChange={(e) => setFixedAmount(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-          )}
-
-          {(interventionType === 'request_customer_advance' ||
-            interventionType === 'accelerate_invoice_collection' ||
-            interventionType === 'explore_short_term_financing') && (
-            <div>
-              <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
-                Cash Arrival (Days from today)
-              </label>
-              <input
-                type="number"
-                min="1"
-                value={advanceOffsetDays}
-                onChange={(e) => setAdvanceOffsetDays(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-          )}
-
-          {interventionType === 'explore_short_term_financing' && (
-            <div>
-              <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
-                Estimated Fee (%)
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                value={financingCostPct}
-                onChange={(e) => setFinancingCostPct(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-          )}
-
-          {activeCatalogItem?.supports_target_counterparty && (
-            <div>
-              <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
-                Target Counterparty (Optional)
+                Label (Optional)
               </label>
               <input
                 type="text"
-                placeholder="All matching if blank"
-                value={targetCounterparty}
-                onChange={(e) => setTargetCounterparty(e.target.value)}
+                placeholder={activeCatalogItem?.label ?? 'e.g. Move supplier payment +20 days'}
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-          )}
 
-          {activeCatalogItem?.supports_target_category && (
-            <div>
-              <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
-                Target Category (Optional)
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. marketing, equipment"
-                value={targetCategory}
-                onChange={(e) => setTargetCategory(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-          )}
-        </div>
+            {activeCatalogItem?.supports_days_shifted && (
+              <div>
+                <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
+                  Days Shifted
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  value={daysShifted}
+                  onChange={(e) => setDaysShifted(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
 
-        {bundleQueue.length > 0 && (
-          <div className="rounded-lg bg-[#EEF4F8] border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-semibold text-[#14243A]">Bundle Queue:</span>
-              {bundleQueue.map((item, idx) => (
-                <span
-                  key={idx}
-                  className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[#14243A]"
+            {activeCatalogItem?.supports_percentage && (
+              <div>
+                <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
+                  Percentage (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="1"
+                  max="100"
+                  value={percentage}
+                  onChange={(e) => setPercentage(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            {activeCatalogItem?.supports_fixed_amount && (
+              <div>
+                <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
+                  Amount ({business.currency})
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  value={fixedAmount}
+                  onChange={(e) => setFixedAmount(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            {(interventionType === 'request_customer_advance' ||
+              interventionType === 'accelerate_invoice_collection' ||
+              interventionType === 'explore_short_term_financing') && (
+              <div>
+                <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
+                  Cash Arrival (Days from today)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  value={advanceOffsetDays}
+                  onChange={(e) => setAdvanceOffsetDays(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            {interventionType === 'explore_short_term_financing' && (
+              <div>
+                <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
+                  Estimated Fee (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={financingCostPct}
+                  onChange={(e) => setFinancingCostPct(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            {activeCatalogItem?.supports_target_counterparty && (
+              <div>
+                <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
+                  Customer / Supplier (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="All matching if blank"
+                  value={targetCounterparty}
+                  onChange={(e) => setTargetCounterparty(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            {activeCatalogItem?.supports_target_category && (
+              <div>
+                <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
+                  Category (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. marketing, equipment"
+                  value={targetCategory}
+                  onChange={(e) => setTargetCategory(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+          </div>
+
+          {bundleQueue.length > 0 && (
+            <div className="rounded-lg bg-[#EEF4F8] border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-[#14243A]">Bundle Queue:</span>
+                {bundleQueue.map((item, idx) => (
+                  <span
+                    key={idx}
+                    className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[#14243A]"
+                  >
+                    {item.intervention_type.replace(/_/g, ' ')}
+                  </span>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBundleQueue([])}
+                  className="text-[#5C6B7A] hover:underline cursor-pointer"
                 >
-                  {item.intervention_type.replace(/_/g, ' ')}
-                </span>
-              ))}
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || bundleQueue.length < 2}
+                  onClick={() => void handleSimulateQueueBundle()}
+                  className="px-3 py-1.5 rounded-lg bg-[#14243A] text-white font-medium disabled:opacity-50 cursor-pointer"
+                >
+                  Simulate Bundle ({bundleQueue.length})
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setBundleQueue([])}
-                className="text-[#5C6B7A] hover:underline cursor-pointer"
-              >
-                Clear
-              </button>
-              <button
-                type="button"
-                disabled={busy || bundleQueue.length < 2}
-                onClick={() => void handleSimulateQueueBundle()}
-                className="px-3 py-1.5 rounded-lg bg-[#14243A] text-white font-medium disabled:opacity-50 cursor-pointer"
-              >
-                Simulate Bundle ({bundleQueue.length})
-              </button>
-            </div>
-          </div>
-        )}
+          )}
 
-        <div className="flex flex-wrap justify-end gap-2">
-          <button
-            type="button"
-            disabled={busy || bundleQueue.length >= 5}
-            onClick={() => setBundleQueue((prev) => [...prev, buildCurrentParams()])}
-            className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-[#14243A] text-xs font-medium hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
-          >
-            + Add to Bundle
-          </button>
-          <button
-            type="submit"
-            disabled={busy}
-            className="px-4 py-2 rounded-lg bg-[#148A83] text-white text-sm font-medium hover:bg-[#0f706a] disabled:opacity-50 cursor-pointer"
-          >
-            {busy ? 'Calculating...' : 'Add Intervention'}
-          </button>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              disabled={busy || bundleQueue.length >= 5}
+              onClick={() => setBundleQueue((prev) => [...prev, buildCurrentParams()])}
+              className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-[#14243A] text-xs font-medium hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+            >
+              + Add to Bundle
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 rounded-lg bg-[#148A83] text-white text-sm font-medium hover:bg-[#0f706a] disabled:opacity-50 cursor-pointer"
+            >
+              {busy ? 'Simulating...' : 'Add Custom Action'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {optimizing && (!comparison || comparison.interventions.length === 0) && (
+        <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-[#5C6B7A] flex items-center gap-2">
+          <RefreshCw className="h-4 w-4 animate-spin text-[#2463A6]" />
+          Designing and simulating tailored AI rescue strategies for this scenario...
         </div>
-      </form>
+      )}
 
       {comparison && (
         <>
           {comparison.numerically_strongest_note && (
             <div className="rounded-xl bg-[#EEF4F8] border border-[#2463A6]/30 p-4 flex items-start gap-3 text-sm">
               <Award className="h-5 w-5 text-[#2463A6] shrink-0 mt-0.5" />
-              <div className="text-[#14243A]">{comparison.numerically_strongest_note}</div>
+              <div className="space-y-1">
+                <div className="font-semibold text-[#14243A]">
+                  {aiRecommendation?.survival_verdict || comparison.numerically_strongest_note}
+                </div>
+                {aiRecommendation?.survival_verdict && (
+                  <p className="text-xs text-[#5C6B7A]">{comparison.numerically_strongest_note}</p>
+                )}
+              </div>
             </div>
           )}
 
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-2xs">
-            <h2 className="text-base font-semibold text-[#14243A]">
-              Cash-Flow Trajectory Comparison ({comparison.currency})
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#14243A]">
+                Cash-Flow Trajectory Comparison ({comparison.currency})
+              </h2>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF4F8] text-[10px] font-semibold text-[#2463A6]">
+                <Sparkles className="h-3 w-3" />
+                AI Strategy Comparison
+              </span>
+            </div>
             <div className="h-72">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData}>
@@ -663,6 +689,7 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
                   <Line
                     type="monotone"
                     dataKey="Baseline"
+                    name="Normal Cash"
                     stroke="#148A83"
                     strokeWidth={2}
                     dot={false}
@@ -670,6 +697,7 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
                   <Line
                     type="monotone"
                     dataKey="Stressed"
+                    name="Stressed (No Action)"
                     stroke="#DC2626"
                     strokeWidth={2}
                     strokeDasharray="5 5"
@@ -682,19 +710,29 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
                       dataKey={`int_${item.id}`}
                       name={item.name}
                       stroke={LINE_COLORS[idx % LINE_COLORS.length]}
-                      strokeWidth={2}
+                      strokeWidth={2.2}
                       dot={false}
                     />
                   ))}
                 </LineChart>
               </ResponsiveContainer>
             </div>
+
+            {aiRecommendation?.graph_insight && (
+              <div className="rounded-lg bg-[#EEF4F8]/70 border border-[#2463A6]/20 px-3.5 py-2.5 text-xs text-[#14243A] leading-relaxed flex items-start gap-2">
+                <Sparkles className="h-3.5 w-3.5 text-[#2463A6] shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">AI Graph Reading: </span>
+                  {aiRecommendation.graph_insight}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
             <div className="px-6 py-4 border-b border-slate-200">
               <h2 className="text-base font-semibold text-[#14243A]">
-                Scenario &amp; Intervention Matrix
+                Action Plan Comparison Matrix
               </h2>
             </div>
             <div className="overflow-x-auto">
@@ -703,8 +741,8 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
                   <tr>
                     <th className="px-4 py-3">Option</th>
                     <th className="px-4 py-3 text-right">Ending Cash</th>
-                    <th className="px-4 py-3 text-right">Lowest Cash</th>
-                    <th className="px-4 py-3">Shortfall</th>
+                    <th className="px-4 py-3 text-right">Lowest Point</th>
+                    <th className="px-4 py-3">Cash Runs Short</th>
                     <th className="px-4 py-3 text-right">Gain vs Stressed</th>
                     <th className="px-4 py-3">Trade-offs</th>
                     <th className="px-4 py-3" />
@@ -712,7 +750,7 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   <tr>
-                    <td className="px-4 py-3 font-semibold text-[#148A83]">Baseline Scenario</td>
+                    <td className="px-4 py-3 font-semibold text-[#148A83]">Normal Baseline</td>
                     <td className="px-4 py-3 text-right tabular-nums font-semibold">
                       {formatMoney(comparison.baseline_results.ending_cash, comparison.currency)}
                     </td>
@@ -725,12 +763,12 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
                         : 'None'}
                     </td>
                     <td className="px-4 py-3 text-right text-[#5C6B7A]">—</td>
-                    <td className="px-4 py-3 text-xs text-[#5C6B7A]">Unstressed baseline</td>
+                    <td className="px-4 py-3 text-xs text-[#5C6B7A]">Without shock</td>
                     <td className="px-4 py-3" />
                   </tr>
 
                   <tr className="bg-rose-50/40">
-                    <td className="px-4 py-3 font-semibold text-rose-700">Stressed Scenario</td>
+                    <td className="px-4 py-3 font-semibold text-rose-700">Stressed (No Action)</td>
                     <td className="px-4 py-3 text-right tabular-nums font-semibold text-rose-700">
                       {formatMoney(comparison.stressed_results.ending_cash, comparison.currency)}
                     </td>
@@ -757,7 +795,7 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
                           {item.name}
                           {isBest && (
                             <span className="ml-2 text-[10px] px-2 py-0.5 rounded bg-[#2463A6] text-white uppercase">
-                              Strongest
+                              Best Plan
                             </span>
                           )}
                         </td>
@@ -807,7 +845,7 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
               <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3 shadow-2xs">
                 <div className="flex items-center gap-2 text-base font-semibold text-[#14243A]">
                   <CalendarCheck className="h-4 w-4 text-[#148A83]" />
-                  <h2>Action Plan for {best.name}</h2>
+                  <h2>Action Timeline for {best.name}</h2>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {steps.map((step, idx) => (
@@ -833,49 +871,52 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-[#14243A]">
-                  AI Recommendation &amp; Trade-off Analysis
+                  AI Strategic Recommendation &amp; Playbook
                 </h2>
                 <p className="text-xs text-[#5C6B7A]">
-                  {aiStatus?.available
-                    ? 'Compare numerical outcomes and trade-offs across your tested options.'
-                    : 'AI comparison commentary is currently unavailable.'}
+                  AI comparison of numerical gains, operational trade-offs, and immediate next steps.
                 </p>
               </div>
-              <div className="flex items-center gap-4">
-                <label className="inline-flex items-center gap-2 text-xs text-[#5C6B7A] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={consentToAi}
-                    onChange={(e) => setConsentToAi(e.target.checked)}
-                  />
-                  Send metrics to AI
-                </label>
-                <button
-                  type="button"
-                  disabled={
-                    aiBusy ||
-                    comparison.interventions.length === 0 ||
-                    !consentToAi ||
-                    aiStatus?.available === false
-                  }
-                  onClick={() => void handleAICompare()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#14243A] text-white text-xs font-medium hover:bg-[#1e3454] disabled:opacity-50 cursor-pointer"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {aiBusy ? 'Analyzing...' : 'Compare with AI'}
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={aiBusy || comparison.interventions.length === 0}
+                onClick={() => void handleAICompare()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#14243A] text-white text-xs font-medium hover:bg-[#1e3454] disabled:opacity-50 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {aiBusy ? 'Analyzing...' : 'Refresh AI Strategy'}
+              </button>
             </div>
 
             {aiRecommendation && (
-              <div className="rounded-lg bg-[#F7F9FB] border border-slate-200 p-4 space-y-3 text-sm">
-                <p className="font-semibold text-[#14243A]">
-                  Strongest under current assumptions: {aiRecommendation.strongest_option_name}
-                </p>
-                <p className="text-[#14243A]">{aiRecommendation.numerical_rationale}</p>
+              <div className="rounded-lg bg-[#F7F9FB] border border-slate-200 p-4 space-y-4 text-sm">
+                <div>
+                  <p className="font-semibold text-[#14243A]">
+                    Recommended Plan: {aiRecommendation.strongest_option_name}
+                  </p>
+                  <p className="text-[#14243A] mt-1 leading-relaxed">
+                    {aiRecommendation.numerical_rationale}
+                  </p>
+                </div>
+
+                {aiRecommendation.recommended_execution_steps &&
+                  aiRecommendation.recommended_execution_steps.length > 0 && (
+                    <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-3.5 space-y-1.5">
+                      <p className="text-xs font-semibold text-emerald-900 flex items-center gap-1.5">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Execution Steps This Week
+                      </p>
+                      <ol className="list-decimal pl-4 text-xs text-emerald-900 space-y-1">
+                        {aiRecommendation.recommended_execution_steps.map((stepText, idx) => (
+                          <li key={idx}>{stepText}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+
                 <div>
                   <p className="text-xs font-semibold uppercase text-[#5C6B7A] mb-1">
-                    Trade-offs to weigh
+                    Trade-offs to Weigh
                   </p>
                   <ul className="list-disc pl-4 text-xs text-[#5C6B7A] space-y-1">
                     {aiRecommendation.trade_off_analysis.map((t, idx) => (
@@ -883,6 +924,7 @@ export function InterventionsPage({ business, initialScenarioId }: Interventions
                     ))}
                   </ul>
                 </div>
+
                 <p className="text-[11px] text-[#5C6B7A] italic">{aiRecommendation.disclaimer}</p>
               </div>
             )}

@@ -108,3 +108,27 @@ class AIInterventionRecommendation(BaseModel):
     missing_information: list[str] = Field(default_factory=list)
     additional_suggested_actions: list[str] = Field(default_factory=list)
     disclaimer: str
+    graph_insight: str = ""
+    survival_verdict: str = ""
+    recommended_execution_steps: list[str] = Field(default_factory=list)
+
+
+class AIProposedInterventionSpec(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    rationale: str = ""
+    parameters: InterventionParameters
+    bundle_actions: list[InterventionParameters] | None = None
+
+
+class AIProposedStrategyPlan(BaseModel):
+    strategies: list[AIProposedInterventionSpec] = Field(default_factory=list)
+
+
+class AIOptimizeRequest(BaseModel):
+    as_of_date: date | None = None
+    replace_existing: bool = False
+
+
+class AIOptimizeResponse(BaseModel):
+    comparison: InterventionListResponse
+    recommendation: AIInterventionRecommendation
