@@ -25,3 +25,10 @@ frontend/.vite/
 # Uploads / local runtime artifacts
 backend/uploads/
 *.log
+
+frontend/out/
+
+frontend/.svelte-kit
+netlify.toml
+_headers
+_redirects
