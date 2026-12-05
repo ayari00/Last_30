@@ -3,6 +3,7 @@ import type {
   AIForecastReview,
   AIInterventionRecommendation,
   AIRadarBrief,
+  AIRadarDashboardResponse,
   AIScenarioSuggestionsResponse,
   AIStatus,
   Business,
@@ -297,6 +298,19 @@ export const api = {
     opts: { consentToSendToAi: boolean; horizonDays: number; step: 'daily' | 'weekly' },
   ) =>
     request<AIRadarBrief>(`/api/businesses/${businessId}/radar/ai-brief`, {
+      method: 'POST',
+      body: JSON.stringify({
+        consent_to_send_to_ai: opts.consentToSendToAi,
+        horizon_days: opts.horizonDays,
+        step: opts.step,
+      }),
+    }),
+
+  getRadarAIDashboard: (
+    businessId: number,
+    opts: { consentToSendToAi: boolean; horizonDays: number; step: 'daily' | 'weekly' },
+  ) =>
+    request<AIRadarDashboardResponse>(`/api/businesses/${businessId}/radar/ai-dashboard`, {
       method: 'POST',
       body: JSON.stringify({
         consent_to_send_to_ai: opts.consentToSendToAi,

@@ -15,6 +15,7 @@ from app.schemas.ai_assist import (
     AIConsentRequest,
     AIForecastReview,
     AIRadarBrief,
+    AIRadarDashboardResponse,
     AIScenarioSuggestionsResponse,
 )
 from app.schemas.scenario import AIExplainRequest, AIExplanation, AIStatusResponse
@@ -24,6 +25,7 @@ from app.services.ai.factory import get_ai_provider, get_ai_status
 from app.services.ai.forecast_advisor import generate_forecast_ai_review
 from app.services.ai.radar_advisor import (
     generate_radar_ai_brief,
+    generate_radar_ai_dashboard,
     generate_scenario_suggestions,
 )
 from app.services.financial.calculator import compute_financial_summary
@@ -237,6 +239,47 @@ def ai_scenario_suggestions_route(
             summary=summary,
             risks=risks,
             counterparties=counterparties,
+        )
+    except AIProviderUnavailableError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except AIOutputValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/businesses/{business_id}/radar/ai-dashboard",
+    response_model=AIRadarDashboardResponse,
+)
+def ai_radar_dashboard_route(
+    business_id: int,
+    payload: AIConsentRequest,
+    as_of_date: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> AIRadarDashboardResponse:
+    if not payload.consent_to_send_to_ai:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Explicit consent is required before sending radar metrics to an external AI provider.",
+        )
+
+    business, txs, obs, summary, cash_flow, risks = _load_radar_context(
+        db=db,
+        business_id=business_id,
+        horizon_days=payload.horizon_days,
+        step=payload.step,
+        as_of_date=as_of_date or date.today(),
+    )
+
+    try:
+        provider = get_ai_provider()
+        return generate_radar_ai_dashboard(
+            provider=provider,
+            business=business,
+            summary=summary,
+            cash_flow=cash_flow,
+            risks=risks,
+            transactions=txs,
+            obligations=obs,
         )
     except AIProviderUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc

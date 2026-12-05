@@ -104,9 +104,7 @@ export function App() {
     <Layout
       activePage={activePage}
       onNavigate={setActivePage}
-      businesses={businesses}
       selectedBusiness={selectedBusiness}
-      onSelectBusiness={setSelectedBusinessId}
       backendHealthy={backendHealthy}
     >
       {loading ? (

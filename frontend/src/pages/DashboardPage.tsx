@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -6,13 +6,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Cpu,
   Database,
   HelpCircle,
   Printer,
+  RefreshCw,
   RotateCcw,
   Settings,
   ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
 import {
   Area,
@@ -31,11 +32,12 @@ import {
 import type { PageKey } from '../components/Layout';
 import { api } from '../services/api';
 import type {
+  AIChartPoint,
+  AIRadarDashboardResponse,
   Business,
   CashFlowResponse,
   FinancialSummary,
   ForecastAccuracy,
-  RadarIntelligence,
   RisksResponse,
   Transaction,
 } from '../types/api';
@@ -46,6 +48,86 @@ interface DashboardPageProps {
   transactions: Transaction[];
   onNavigate: (page: PageKey) => void;
   onTestWhatIfPrompt?: (prompt: string) => void;
+}
+
+function buildAIChartSeries(
+  cashFlow: CashFlowResponse | null,
+  aiPoints: AIChartPoint[] | undefined,
+) {
+  const basePoints = cashFlow?.projection ?? [];
+  if (basePoints.length === 0 || !aiPoints || aiPoints.length === 0) return [];
+
+  const aiByLabel = new Map<string, { proj: number; low: number; high: number }>();
+  for (const pt of aiPoints) {
+    const proj = Number(pt.projected_cash);
+    const low = Number(pt.low_cash);
+    const high = Number(pt.high_cash);
+    if (!Number.isNaN(proj) && !Number.isNaN(low) && !Number.isNaN(high)) {
+      aiByLabel.set(pt.period_label, { proj, low, high });
+    }
+  }
+
+  const matchedIndices: number[] = [];
+  basePoints.forEach((p, idx) => {
+    if (aiByLabel.has(p.period_label)) {
+      matchedIndices.push(idx);
+    }
+  });
+
+  if (matchedIndices.length === 0) {
+    return aiPoints.map((pt) => ({
+      label: formatShortDate(pt.period_label),
+      rawLabel: pt.period_label,
+      endingCash: Number(pt.projected_cash),
+      confidenceLow: Number(pt.low_cash),
+      confidenceHigh: Number(pt.high_cash),
+    }));
+  }
+
+  const interpolateAi = (idx: number): { proj: number; low: number; high: number } | null => {
+    const direct = aiByLabel.get(basePoints[idx].period_label);
+    if (direct) return direct;
+    if (matchedIndices.length === 1) {
+      return aiByLabel.get(basePoints[matchedIndices[0]].period_label) ?? null;
+    }
+    if (idx <= matchedIndices[0]) {
+      return aiByLabel.get(basePoints[matchedIndices[0]].period_label) ?? null;
+    }
+    const lastMatch = matchedIndices[matchedIndices.length - 1];
+    if (idx >= lastMatch) {
+      return aiByLabel.get(basePoints[lastMatch].period_label) ?? null;
+    }
+    for (let k = 0; k < matchedIndices.length - 1; k += 1) {
+      const left = matchedIndices[k];
+      const right = matchedIndices[k + 1];
+      if (idx >= left && idx <= right) {
+        const leftVal = aiByLabel.get(basePoints[left].period_label);
+        const rightVal = aiByLabel.get(basePoints[right].period_label);
+        if (!leftVal || !rightVal) return null;
+        const t = right === left ? 0 : (idx - left) / (right - left);
+        return {
+          proj: Number((leftVal.proj + (rightVal.proj - leftVal.proj) * t).toFixed(2)),
+          low: Number((leftVal.low + (rightVal.low - leftVal.low) * t).toFixed(2)),
+          high: Number((leftVal.high + (rightVal.high - leftVal.high) * t).toFixed(2)),
+        };
+      }
+    }
+    return null;
+  };
+
+  return basePoints
+    .map((p, idx) => {
+      const aiVal = interpolateAi(idx);
+      if (!aiVal) return null;
+      return {
+        label: formatShortDate(p.period_label),
+        rawLabel: p.period_label,
+        endingCash: aiVal.proj,
+        confidenceLow: aiVal.low,
+        confidenceHigh: aiVal.high,
+      };
+    })
+    .filter((pt): pt is NonNullable<typeof pt> => pt !== null);
 }
 
 function MetricCard({
@@ -112,10 +194,35 @@ export function DashboardPage({
   const [summary, setSummary] = useState<FinancialSummary | null>(null);
   const [cashFlow, setCashFlow] = useState<CashFlowResponse | null>(null);
   const [risks, setRisks] = useState<RisksResponse | null>(null);
-  const [intel, setIntel] = useState<RadarIntelligence | null>(null);
   const [accuracy, setAccuracy] = useState<ForecastAccuracy | null>(null);
+
+  const [aiDashboard, setAiDashboard] = useState<AIRadarDashboardResponse | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const loadAiDashboard = useCallback(
+    async (bizId: number) => {
+      setAiLoading(true);
+      setAiError(null);
+      try {
+        const res = await api.getRadarAIDashboard(bizId, {
+          consentToSendToAi: true,
+          horizonDays,
+          step,
+        });
+        setAiDashboard(res);
+      } catch (err) {
+        setAiError(err instanceof Error ? err.message : 'Failed to generate AI radar analysis.');
+        setAiDashboard(null);
+      } finally {
+        setAiLoading(false);
+      }
+    },
+    [horizonDays, step],
+  );
 
   useEffect(() => {
     if (!business) return;
@@ -126,19 +233,46 @@ export function DashboardPage({
       setLoading(true);
       setError(null);
       try {
-        const [s, cf, r, ri, fa] = await Promise.all([
+        const [s, cf, r, fa] = await Promise.all([
           api.getFinancialSummary(bizId, { startDate, endDate }),
           api.getCashFlow(bizId, { horizonDays, step, startDate, endDate }),
           api.getRisks(bizId, { horizonDays }),
-          api.getRadarIntelligence(bizId, { horizonDays, step }),
           api.getForecastAccuracy(bizId),
         ]);
         if (!active) return;
         setSummary(s);
         setCashFlow(cf);
         setRisks(r);
-        setIntel(ri);
         setAccuracy(fa);
+
+        const hasRecords =
+          s.data_coverage.actual_transactions_count > 0 ||
+          s.data_coverage.estimate_transactions_count > 0 ||
+          s.data_coverage.pending_obligations_count > 0;
+
+        if (hasRecords) {
+          setAiLoading(true);
+          setAiError(null);
+          try {
+            const aiRes = await api.getRadarAIDashboard(bizId, {
+              consentToSendToAi: true,
+              horizonDays,
+              step,
+            });
+            if (active) setAiDashboard(aiRes);
+          } catch (aiErr) {
+            if (active) {
+              setAiError(
+                aiErr instanceof Error ? aiErr.message : 'Failed to generate AI radar analysis.',
+              );
+              setAiDashboard(null);
+            }
+          } finally {
+            if (active) setAiLoading(false);
+          }
+        } else {
+          setAiDashboard(null);
+        }
       } catch (err) {
         if (!active) return;
         setError(err instanceof Error ? err.message : 'Failed to load financial analytics.');
@@ -162,11 +296,11 @@ export function DashboardPage({
           </div>
           <div className="space-y-3">
             <h1 className="text-xl font-semibold text-[#14243A]">
-              Create your business profile to begin
+              Create your business profile to start
             </h1>
             <p className="text-sm text-[#5C6B7A] leading-relaxed">
-              Set up your business profile, base currency, and opening cash balance, then import
-              a ledger or enter transactions to view cash-flow projections and risk alerts.
+              Add your business name, currency, and starting cash balance, then import a spreadsheet
+              or enter transactions to unlock AI forecasts and risk warnings.
             </p>
             <button
               type="button"
@@ -198,15 +332,15 @@ export function DashboardPage({
             </div>
             <div className="space-y-3">
               <h2 className="text-lg font-semibold text-[#14243A]">
-                Waiting for financial records for {business.name}
+                Add financial records for {business.name}
               </h2>
               <p className="text-sm text-[#5C6B7A] leading-relaxed">
-                Your opening cash balance is{' '}
+                Your starting cash balance is{' '}
                 <span className="font-semibold text-[#14243A]">
                   {formatMoney(summary.opening_cash_balance, summary.currency)}
                 </span>
-                . Upload a CSV or Excel ledger, enter transactions, or add upcoming obligations to
-                activate cash-flow forecasting and risk monitoring.
+                . Upload a CSV/Excel file, scan an invoice, or enter transactions to generate your
+                AI cash forecast and risk radar.
               </p>
               <button
                 type="button"
@@ -223,23 +357,18 @@ export function DashboardPage({
     );
   }
 
-  const projectionChartData = (cashFlow?.projection ?? []).map((p) => ({
-    label: formatShortDate(p.period_label),
-    rawLabel: p.period_label,
-    endingCash: Number(p.ending_cash),
-    confidenceLow:
-      p.confidence_low !== undefined && p.confidence_low !== null
-        ? Number(p.confidence_low)
-        : undefined,
-    confidenceHigh:
-      p.confidence_high !== undefined && p.confidence_high !== null
-        ? Number(p.confidence_high)
-        : undefined,
-  }));
+  const projectionChartData = buildAIChartSeries(cashFlow, aiDashboard?.cash_flow_graph_points);
 
-  const hasConfidenceBand = projectionChartData.some(
-    (d) => d.confidenceLow !== undefined && d.confidenceHigh !== undefined,
-  );
+  const aiProjectedEnd =
+    projectionChartData.length > 0
+      ? projectionChartData[projectionChartData.length - 1].endingCash
+      : null;
+  const aiLowestCash =
+    projectionChartData.length > 0
+      ? Math.min(...projectionChartData.map((p) => p.endingCash))
+      : null;
+  const aiFirstShortfall =
+    projectionChartData.find((p) => p.endingCash < 0)?.rawLabel ?? null;
 
   const monthlyChartData = (cashFlow?.monthly_trends ?? []).map((m) => ({
     month: m.month,
@@ -249,6 +378,8 @@ export function DashboardPage({
   }));
 
   const hasEstimatesInMonthly = monthlyChartData.some((m) => m.estimatedNet !== 0);
+  const overduePayablesExceedCash =
+    summary !== null && Number(summary.overdue_payables) > Number(summary.current_cash_balance);
 
   return (
     <div className="space-y-6">
@@ -258,13 +389,17 @@ export function DashboardPage({
             <h1 className="text-2xl font-bold text-[#14243A]">{business.name}</h1>
             {summary && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EEF4F8] border border-slate-200 text-xs font-medium text-[#5C6B7A]">
-                {summary.data_coverage.actual_transactions_count} actual
+                {summary.data_coverage.actual_transactions_count} recorded items
                 {summary.data_coverage.estimate_transactions_count > 0 &&
-                  ` · ${summary.data_coverage.estimate_transactions_count} estimates`}
+                  ` · ${summary.data_coverage.estimate_transactions_count} planned`}
                 {summary.data_coverage.pending_obligations_count > 0 &&
-                  ` · ${summary.data_coverage.pending_obligations_count} obligations`}
+                  ` · ${summary.data_coverage.pending_obligations_count} unpaid bills/invoices`}
               </span>
             )}
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#148A83]/10 border border-[#148A83]/30 text-xs font-medium text-[#148A83]">
+              <Sparkles className="h-3 w-3" />
+              AI Powered
+            </span>
           </div>
           {summary?.data_coverage.last_updated_at && (
             <p className="text-xs text-[#5C6B7A]">
@@ -300,22 +435,22 @@ export function DashboardPage({
               className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[#5C6B7A] hover:bg-slate-100 cursor-pointer"
             >
               <RotateCcw className="h-3 w-3" />
-              Reset
+              Clear
             </button>
           )}
           <div className="h-4 w-px bg-slate-200 mx-0.5 hidden sm:block" />
           <select
-            aria-label="Projection horizon"
+            aria-label="Forecast length"
             value={horizonDays}
             onChange={(e) => setHorizonDays(Number(e.target.value))}
             className="border border-slate-200 rounded-md px-2 py-1 font-medium text-[#14243A]"
           >
-            <option value={30}>30 Days</option>
-            <option value={60}>60 Days</option>
-            <option value={90}>90 Days</option>
+            <option value={30}>Next 30 Days</option>
+            <option value={60}>Next 60 Days</option>
+            <option value={90}>Next 90 Days</option>
           </select>
           <select
-            aria-label="Projection step"
+            aria-label="Chart grouping"
             value={step}
             onChange={(e) => setStep(e.target.value as 'daily' | 'weekly')}
             className="border border-slate-200 rounded-md px-2 py-1 font-medium text-[#14243A]"
@@ -326,7 +461,7 @@ export function DashboardPage({
           <button
             type="button"
             onClick={() => window.print()}
-            title="Print or save PDF brief"
+            title="Print or save PDF report"
             className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#EEF4F8] text-[#2463A6] font-medium hover:bg-slate-200 cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5" />
@@ -342,7 +477,7 @@ export function DashboardPage({
       )}
 
       {loading && !summary ? (
-        <div className="text-sm text-[#5C6B7A]">Calculating resilience metrics &amp; forecast...</div>
+        <div className="text-sm text-[#5C6B7A]">Loading cash metrics &amp; AI forecast...</div>
       ) : (
         summary &&
         cashFlow &&
@@ -350,24 +485,24 @@ export function DashboardPage({
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <MetricCard
-                label="Current Cash Position"
+                label="Cash on Hand"
                 value={formatMoney(summary.current_cash_balance, summary.currency)}
-                subtext={`Opening ${formatMoney(summary.opening_cash_balance, summary.currency)}`}
-                tooltip="Opening cash balance plus all paid actual inflows minus all paid actual outflows up to today."
+                subtext={`Started with ${formatMoney(summary.opening_cash_balance, summary.currency)}`}
+                tooltip="Cash available right now: your starting balance plus all paid income minus all paid expenses up to today."
                 highlight={Number(summary.current_cash_balance) < 0 ? 'danger' : 'default'}
               />
               <MetricCard
-                label="Net Realized Cash Flow"
+                label="Net Cash Flow (In − Out)"
                 value={formatMoney(summary.net_realized_cash_flow, summary.currency)}
-                subtext={`In ${formatMoney(summary.realized_income, summary.currency)} · Out ${formatMoney(summary.realized_expenses, summary.currency)}`}
-                tooltip="Total Cash Inflows minus Total Cash Outflows for actual paid transactions in the active date filter."
+                subtext={`Money in ${formatMoney(summary.realized_income, summary.currency)} · Money out ${formatMoney(summary.realized_expenses, summary.currency)}`}
+                tooltip="Total paid money received minus total paid money spent for the selected date range."
                 highlight={Number(summary.net_realized_cash_flow) >= 0 ? 'positive' : 'warning'}
               />
               <MetricCard
-                label="Upcoming Obligations (30d)"
+                label="Bills Due (Next 30 Days)"
                 value={formatMoney(summary.upcoming_obligations_30d, summary.currency)}
-                subtext={`90-day horizon: ${formatMoney(summary.upcoming_obligations_90d, summary.currency)}`}
-                tooltip="Scheduled pending payables due within the next 30 or 90 days."
+                subtext={`Next 90 days: ${formatMoney(summary.upcoming_obligations_90d, summary.currency)}`}
+                tooltip="Unpaid supplier bills and scheduled payments coming due in the next 30 or 90 days (excludes already past-due bills)."
                 highlight={
                   Number(summary.upcoming_obligations_30d) > Number(summary.current_cash_balance)
                     ? 'danger'
@@ -375,20 +510,20 @@ export function DashboardPage({
                 }
               />
               <MetricCard
-                label="Estimated Cash Runway"
+                label="Cash Runway"
                 value={
                   summary.estimated_runway_days !== null
                     ? `${summary.estimated_runway_days} days`
                     : summary.runway_status === 'cash_positive'
-                      ? 'Cash Positive'
-                      : 'Needs History'
+                      ? 'Self-Sustaining'
+                      : 'Needs More History'
                 }
                 subtext={
                   summary.estimated_runway_days !== null
-                    ? 'Based on historical daily net burn'
+                    ? 'How long cash lasts at past spending pace'
                     : summary.runway_status === 'cash_positive'
-                      ? 'Historical inflows cover outflows'
-                      : 'Needs >= 2 months of paid records'
+                      ? 'Money coming in covers spending'
+                      : 'Needs 2+ months of paid records'
                 }
                 tooltip={summary.runway_formula_note}
                 highlight={
@@ -405,28 +540,28 @@ export function DashboardPage({
               <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-center justify-between gap-4 shadow-2xs">
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5C6B7A]">
-                    Outstanding Receivables
+                    Money Customers Owe You
                   </p>
                   <p className="text-xl font-bold tabular-nums text-[#148A83] mt-0.5">
                     {formatMoney(summary.outstanding_receivables, summary.currency)}
                   </p>
                   {Number(summary.overdue_receivables) > 0 && (
                     <p className="text-xs font-medium text-rose-700 mt-0.5">
-                      Overdue: {formatMoney(summary.overdue_receivables, summary.currency)}
+                      Past due: {formatMoney(summary.overdue_receivables, summary.currency)}
                     </p>
                   )}
                 </div>
                 <div className="h-10 w-px bg-slate-200" />
                 <div className="text-right">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5C6B7A]">
-                    Outstanding Payables
+                    Bills You Owe Suppliers
                   </p>
                   <p className="text-xl font-bold tabular-nums text-[#14243A] mt-0.5">
                     {formatMoney(summary.outstanding_payables, summary.currency)}
                   </p>
                   {Number(summary.overdue_payables) > 0 && (
                     <p className="text-xs font-medium text-amber-700 mt-0.5">
-                      Overdue: {formatMoney(summary.overdue_payables, summary.currency)}
+                      Past due: {formatMoney(summary.overdue_payables, summary.currency)}
                     </p>
                   )}
                 </div>
@@ -434,38 +569,53 @@ export function DashboardPage({
 
               <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5C6B7A]">
-                    {horizonDays}-Day Projected Cash
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5C6B7A]">
+                      AI Expected Cash in {horizonDays} Days
+                    </p>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#148A83]/10 text-[10px] font-semibold text-[#148A83]">
+                      <Sparkles className="h-2.5 w-2.5" />
+                      AI Forecast
+                    </span>
+                  </div>
                   <p
                     className={`text-xl font-bold tabular-nums mt-0.5 ${
-                      Number(cashFlow.projected_ending_cash) < 0
-                        ? 'text-rose-700'
-                        : 'text-[#2463A6]'
+                      (aiProjectedEnd ?? 0) < 0 ? 'text-rose-700' : 'text-[#2463A6]'
                     }`}
                   >
-                    {formatMoney(cashFlow.projected_ending_cash, cashFlow.currency)}
+                    {aiProjectedEnd !== null
+                      ? formatMoney(aiProjectedEnd, cashFlow.currency)
+                      : aiLoading
+                        ? 'Calculating with AI...'
+                        : '—'}
                   </p>
                   <p className="text-xs text-[#5C6B7A] mt-0.5">
-                    Lowest: {formatMoney(cashFlow.lowest_projected_cash, cashFlow.currency)}
-                    {cashFlow.lowest_cash_date
-                      ? ` (${formatShortDate(cashFlow.lowest_cash_date)})`
-                      : ''}
+                    {aiLowestCash !== null
+                      ? `AI lowest point: ${formatMoney(aiLowestCash, cashFlow.currency)}`
+                      : 'Generated from your ledger, bills, and invoices'}
                   </p>
                 </div>
-                {cashFlow.first_shortfall_date ? (
+                {aiFirstShortfall ? (
                   <button
                     type="button"
                     onClick={() => onNavigate('decision-lab')}
                     className="px-3 py-1.5 rounded-full bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                   >
-                    Shortfall {formatShortDate(cashFlow.first_shortfall_date)} &rarr;
+                    Runs short {formatShortDate(aiFirstShortfall)} &rarr;
                   </button>
-                ) : (
+                ) : overduePayablesExceedCash ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('interventions')}
+                    className="px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                  >
+                    Past-due bills exceed cash &rarr;
+                  </button>
+                ) : aiProjectedEnd !== null ? (
                   <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
-                    Cash buffer positive
+                    Positive AI outlook
                   </span>
-                )}
+                ) : null}
               </div>
             </div>
 
@@ -473,13 +623,17 @@ export function DashboardPage({
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-2xs">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <h2 className="text-base font-semibold text-[#14243A]">
-                      Projected Cash Trajectory ({horizonDays} Days)
-                    </h2>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-base font-semibold text-[#14243A]">
+                        Expected Cash Balance (Next {horizonDays} Days)
+                      </h2>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF4F8] text-[10px] font-semibold text-[#2463A6]">
+                        <Sparkles className="h-3 w-3" />
+                        AI Graph
+                      </span>
+                    </div>
                     <p className="text-xs text-[#5C6B7A]">
-                      {hasConfidenceBand
-                        ? 'Projected liquidity with 80% confidence band.'
-                        : 'Projected liquidity across scheduled payables, receivables, and estimates.'}
+                      AI cash forecast with optimistic-to-pessimistic range based on your real data.
                     </p>
                   </div>
                   <button
@@ -487,7 +641,7 @@ export function DashboardPage({
                     onClick={() => setShowAssumptions((prev) => !prev)}
                     className="inline-flex items-center gap-1 text-xs font-medium text-[#2463A6] hover:underline cursor-pointer shrink-0"
                   >
-                    Assumptions
+                    Details
                     {showAssumptions ? (
                       <ChevronUp className="h-3.5 w-3.5" />
                     ) : (
@@ -497,50 +651,66 @@ export function DashboardPage({
                 </div>
 
                 <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart data={projectionChartData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={24} />
-                      <YAxis tick={{ fontSize: 11 }} />
-                      <Tooltip
-                        formatter={(val) => formatMoney(Number(val), business.currency)}
-                        labelFormatter={(_, payload) =>
-                          payload?.[0]?.payload?.rawLabel ?? ''
-                        }
-                      />
-                      <ReferenceLine y={0} stroke="#DC2626" strokeDasharray="4 4" />
-                      {hasConfidenceBand && (
-                        <>
-                          <Area
-                            type="monotone"
-                            dataKey="confidenceHigh"
-                            name="80% Upper Bound"
-                            stroke="none"
-                            fill="#2463A6"
-                            fillOpacity={0.12}
-                          />
-                          <Area
-                            type="monotone"
-                            dataKey="confidenceLow"
-                            name="80% Lower Bound"
-                            stroke="#94A3B8"
-                            strokeDasharray="2 2"
-                            fill="#FFFFFF"
-                            fillOpacity={0.75}
-                          />
-                        </>
-                      )}
-                      <Line
-                        type="monotone"
-                        dataKey="endingCash"
-                        name="Projected Cash"
-                        stroke="#2463A6"
-                        strokeWidth={2.5}
-                        dot={false}
-                      />
-                    </ComposedChart>
-                  </ResponsiveContainer>
+                  {aiLoading && projectionChartData.length === 0 ? (
+                    <div className="h-full flex items-center justify-center text-xs text-[#5C6B7A]">
+                      Generating AI cash-flow graph...
+                    </div>
+                  ) : projectionChartData.length === 0 ? (
+                    <div className="h-full flex items-center justify-center text-xs text-rose-700">
+                      {aiError ?? 'No AI forecast points returned yet.'}
+                    </div>
+                  ) : (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ComposedChart data={projectionChartData}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                        <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={24} />
+                        <YAxis tick={{ fontSize: 11 }} />
+                        <Tooltip
+                          formatter={(val) => formatMoney(Number(val), business.currency)}
+                          labelFormatter={(_, payload) =>
+                            payload?.[0]?.payload?.rawLabel ?? ''
+                          }
+                        />
+                        <ReferenceLine y={0} stroke="#DC2626" strokeDasharray="4 4" />
+                        <Area
+                          type="monotone"
+                          dataKey="confidenceHigh"
+                          name="AI Optimistic Case"
+                          stroke="none"
+                          fill="#2463A6"
+                          fillOpacity={0.12}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="confidenceLow"
+                          name="AI Pessimistic Case"
+                          stroke="#94A3B8"
+                          strokeDasharray="2 2"
+                          fill="#FFFFFF"
+                          fillOpacity={0.75}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="endingCash"
+                          name="AI Expected Cash"
+                          stroke="#2463A6"
+                          strokeWidth={2.5}
+                          dot={false}
+                        />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  )}
                 </div>
+
+                {aiDashboard?.cash_flow_graph_insight && (
+                  <div className="rounded-lg bg-[#EEF4F8]/70 border border-[#2463A6]/20 px-3.5 py-2.5 text-xs text-[#14243A] leading-relaxed flex items-start gap-2">
+                    <Sparkles className="h-3.5 w-3.5 text-[#2463A6] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold">AI Graph Reading: </span>
+                      {aiDashboard.cash_flow_graph_insight}
+                    </div>
+                  </div>
+                )}
 
                 {showAssumptions && (
                   <div className="text-xs text-[#5C6B7A] bg-[#F7F9FB] border border-slate-200 rounded-lg p-3 space-y-3">
@@ -549,39 +719,14 @@ export function DashboardPage({
                         <li key={idx}>{a}</li>
                       ))}
                     </ul>
-                    {intel && intel.model_comparisons.length > 0 && (
-                      <div className="pt-2 border-t border-slate-200">
-                        <p className="font-semibold text-[#14243A] mb-1.5">
-                          Forecast Model Calibration
-                        </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          {intel.model_comparisons.map((m) => (
-                            <div
-                              key={m.model_name}
-                              className={`rounded border px-2.5 py-1.5 ${
-                                m.selected
-                                  ? 'bg-white border-[#2463A6]/40 text-[#14243A]'
-                                  : 'bg-slate-50 border-slate-200'
-                              }`}
-                            >
-                              <div className="font-medium truncate">{m.display_name}</div>
-                              <div className="text-[11px] tabular-nums">
-                                Avg error: {formatMoney(m.mae, business.currency)}
-                                {m.selected ? ' · Active' : ''}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                     {accuracy && accuracy.matured_count > 0 && (
                       <div className="pt-2 border-t border-slate-200">
                         <p className="font-semibold text-[#14243A] mb-1">
-                          Realized Forecast Accuracy ({accuracy.matured_count} matured snapshot
+                          Past Forecast Accuracy ({accuracy.matured_count} completed check
                           {accuracy.matured_count > 1 ? 's' : ''})
                         </p>
                         <p className="text-[11px] text-[#5C6B7A]">
-                          Average variance vs. actual cash outcomes:{' '}
+                          Average difference vs. actual cash:{' '}
                           <span className="font-semibold text-[#14243A]">
                             {formatMoney(accuracy.realized_mae, accuracy.currency)}
                           </span>
@@ -595,19 +740,25 @@ export function DashboardPage({
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-2xs">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <h2 className="text-base font-semibold text-[#14243A]">
-                      Monthly Cash-Flow Trend
-                    </h2>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-base font-semibold text-[#14243A]">
+                        Monthly Money In vs. Money Out
+                      </h2>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF4F8] text-[10px] font-semibold text-[#2463A6]">
+                        <Sparkles className="h-3 w-3" />
+                        AI Analyzed
+                      </span>
+                    </div>
                     <p className="text-xs text-[#5C6B7A]">
-                      Historical realized inflows vs. outflows
-                      {hasEstimatesInMonthly ? ' (plus entered estimates)' : ''}.
+                      Paid income compared to paid expenses each month
+                      {hasEstimatesInMonthly ? ' (plus planned estimates)' : ''}.
                     </p>
                   </div>
                 </div>
 
                 {monthlyChartData.length === 0 ? (
                   <div className="h-64 flex items-center justify-center text-sm text-[#5C6B7A]">
-                    No monthly transaction data in selected range.
+                    No monthly transactions recorded in this date range.
                   </div>
                 ) : (
                   <div className="h-64">
@@ -620,20 +771,20 @@ export function DashboardPage({
                         <Legend />
                         <Bar
                           dataKey="actualIncome"
-                          name="Actual Income"
+                          name="Money In (Paid)"
                           fill="#148A83"
                           radius={[4, 4, 0, 0]}
                         />
                         <Bar
                           dataKey="actualExpenses"
-                          name="Actual Expenses"
+                          name="Money Out (Paid)"
                           fill="#14243A"
                           radius={[4, 4, 0, 0]}
                         />
                         {hasEstimatesInMonthly && (
                           <Bar
                             dataKey="estimatedNet"
-                            name="Estimated Net"
+                            name="Planned Net"
                             fill="#D97706"
                             radius={[4, 4, 0, 0]}
                           />
@@ -642,85 +793,128 @@ export function DashboardPage({
                     </ResponsiveContainer>
                   </div>
                 )}
+
+                {aiDashboard?.monthly_trend_graph_insight && (
+                  <div className="rounded-lg bg-[#EEF4F8]/70 border border-[#2463A6]/20 px-3.5 py-2.5 text-xs text-[#14243A] leading-relaxed flex items-start gap-2">
+                    <Sparkles className="h-3.5 w-3.5 text-[#2463A6] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold">AI Trend Reading: </span>
+                      {aiDashboard.monthly_trend_graph_insight}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
-            {intel && (
-              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 shadow-2xs">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <Cpu className="h-5 w-5 text-[#2463A6]" />
-                    <div>
-                      <h2 className="text-base font-semibold text-[#14243A]">
-                        Forecast &amp; Resilience Insights
-                      </h2>
-                      <p className="text-xs text-[#5C6B7A]">
-                        Cash-flow trajectory, timing bottlenecks, and recommended stress tests.
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 text-[#2463A6]" />
+                  <div>
+                    <h2 className="text-base font-semibold text-[#14243A]">
+                      AI Resilience Insights &amp; Next Steps
+                    </h2>
+                    <p className="text-xs text-[#5C6B7A]">
+                      Plain-language AI summary, weak spots, and stress tests generated from your real data.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={aiLoading}
+                  onClick={() => void loadAiDashboard(business.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-[#F7F9FB] text-xs font-semibold text-[#2463A6] hover:bg-[#EEF4F8] disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${aiLoading ? 'animate-spin' : ''}`} />
+                  {aiLoading ? 'Analyzing with AI...' : 'Refresh AI'}
+                </button>
+              </div>
+
+              {aiError && (
+                <div className="rounded-lg bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700">
+                  {aiError}
+                </div>
+              )}
+
+              {aiLoading && !aiDashboard ? (
+                <div className="rounded-lg bg-[#F7F9FB] border border-slate-200 p-4 text-xs text-[#5C6B7A]">
+                  Generating AI cash-flow curve, graph readings, and stress-test ideas...
+                </div>
+              ) : (
+                aiDashboard && (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className="rounded-lg bg-[#F7F9FB] border border-slate-200 p-4 space-y-3">
+                      <p className="text-sm font-medium text-[#14243A] leading-relaxed">
+                        {aiDashboard.executive_summary}
                       </p>
+                      {aiDashboard.key_vulnerabilities.length > 0 && (
+                        <div>
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5C6B7A] mb-1">
+                            Key Weak Spots
+                          </p>
+                          <ul className="list-disc pl-4 text-xs text-[#14243A] space-y-1">
+                            {aiDashboard.key_vulnerabilities.map((item, idx) => (
+                              <li key={idx}>{item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {aiDashboard.data_gaps.length > 0 && (
+                        <div>
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5C6B7A] mb-1">
+                            Missing Info That Would Sharpen Forecast
+                          </p>
+                          <ul className="list-disc pl-4 text-xs text-[#5C6B7A] space-y-1">
+                            {aiDashboard.data_gaps.map((gap, idx) => (
+                              <li key={idx}>{gap}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      <p className="text-[11px] text-[#5C6B7A] italic">{aiDashboard.disclaimer}</p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold text-[#14243A]">
+                        AI-Suggested What-If Scenarios
+                      </p>
+                      <div className="grid grid-cols-1 gap-2">
+                        {aiDashboard.suggested_scenarios.map((sc, idx) => (
+                          <div
+                            key={idx}
+                            className="bg-[#F7F9FB] border border-slate-200 rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#14243A] truncate">
+                                {sc.title}
+                              </p>
+                              <p className="text-[11px] text-[#5C6B7A]">{sc.rationale}</p>
+                            </div>
+                            {onTestWhatIfPrompt && (
+                              <button
+                                type="button"
+                                onClick={() => onTestWhatIfPrompt(sc.prompt)}
+                                className="text-xs font-semibold text-[#2463A6] hover:underline shrink-0 cursor-pointer"
+                              >
+                                Test This &rarr;
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <div className="rounded-lg bg-[#F7F9FB] border border-slate-200 p-4 space-y-2.5">
-                    <p className="text-sm font-medium text-[#14243A] leading-relaxed">
-                      {intel.executive_summary}
-                    </p>
-                    <p className="text-xs text-[#5C6B7A]">{intel.forecast_reliability}</p>
-                    {intel.timing_and_seasonality_notes.length > 0 && (
-                      <ul className="list-disc pl-4 text-xs text-[#5C6B7A] space-y-1">
-                        {intel.timing_and_seasonality_notes.map((n, idx) => (
-                          <li key={idx}>{n}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-
-                  <div className="space-y-3">
-                    {intel.suggested_scenarios.length > 0 && (
-                      <div className="space-y-1.5">
-                        <p className="text-xs font-semibold text-[#14243A]">
-                          Recommended Stress Tests
-                        </p>
-                        <div className="grid grid-cols-1 gap-2">
-                          {intel.suggested_scenarios.map((sc, idx) => (
-                            <div
-                              key={idx}
-                              className="bg-[#F7F9FB] border border-slate-200 rounded-lg px-3 py-2.5 flex items-center justify-between gap-2"
-                            >
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold text-[#14243A] truncate">
-                                  {sc.title}
-                                </p>
-                                <p className="text-[11px] text-[#5C6B7A] truncate">
-                                  {sc.rationale}
-                                </p>
-                              </div>
-                              {onTestWhatIfPrompt && (
-                                <button
-                                  type="button"
-                                  onClick={() => onTestWhatIfPrompt(sc.prompt)}
-                                  className="text-xs font-semibold text-[#2463A6] hover:underline shrink-0 cursor-pointer"
-                                >
-                                  Simulate &rarr;
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
+                )
+              )}
+            </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ShieldAlert className="h-5 w-5 text-[#2463A6]" />
                   <h2 className="text-base font-semibold text-[#14243A]">
-                    Risk Alerts{risks.alerts.length > 0 ? ` (${risks.alerts.length})` : ''}
+                    Risks &amp; Warnings{risks.alerts.length > 0 ? ` (${risks.alerts.length})` : ''}
                   </h2>
                 </div>
                 {risks.anomalies.length > 0 && (
@@ -728,15 +922,25 @@ export function DashboardPage({
                     title={risks.anomaly_method_note}
                     className="text-xs px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-medium cursor-help"
                   >
-                    {risks.anomalies.length} statistical outlier(s)
+                    {risks.anomalies.length} unusual transaction(s)
                   </span>
                 )}
               </div>
 
+              {aiDashboard?.risk_alerts_summary && (
+                <div className="rounded-lg bg-[#EEF4F8]/70 border border-[#2463A6]/20 px-4 py-2.5 text-xs text-[#14243A] leading-relaxed flex items-start gap-2">
+                  <Sparkles className="h-3.5 w-3.5 text-[#2463A6] shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-semibold">AI Priority Summary: </span>
+                    {aiDashboard.risk_alerts_summary}
+                  </div>
+                </div>
+              )}
+
               {risks.alerts.length === 0 ? (
                 <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-800 flex items-center gap-2">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  No liquidity, obligation, or receivable risk alerts triggered for this horizon.
+                  No late bills, unpaid-invoice risks, or cash shortages detected for this period.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -747,7 +951,7 @@ export function DashboardPage({
                         : 'decision-lab';
                     const actionLabel =
                       actionPage === 'interventions'
-                        ? 'Compare Interventions'
+                        ? 'Compare Action Plans'
                         : 'Test in Decision Lab';
 
                     return (

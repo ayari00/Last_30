@@ -103,7 +103,6 @@ export function FinancialDataPage({ business, transactions, onRefresh }: Financi
     new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
   );
   const [obType, setObType] = useState<ObligationType>('payable');
-  const [obCategory, setObCategory] = useState('supplier');
   const [obParty, setObParty] = useState('');
 
   // Agricultural seasonal planner form
@@ -316,7 +315,7 @@ export function FinancialDataPage({ business, transactions, onRefresh }: Financi
         due_date: obDueDate,
         obligation_type: obType,
         status: 'pending',
-        category: obCategory.trim() || 'operations',
+        category: obType === 'payable' ? 'supplier' : 'customer',
         counterparty: obParty.trim() || null,
         is_estimate: false,
       });
@@ -996,15 +995,6 @@ export function FinancialDataPage({ business, transactions, onRefresh }: Financi
                   placeholder="Supplier or customer"
                   value={obParty}
                   onChange={(e) => setObParty(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-[#5C6B7A] mb-1">Category</label>
-                <input
-                  type="text"
-                  value={obCategory}
-                  onChange={(e) => setObCategory(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>

@@ -92,19 +92,19 @@ def evaluate_risks(
         alerts.append(
             RiskAlert(
                 id="negative_projected_cash",
-                title="Projected Cash Shortfall",
+                title="Cash Expected to Run Out",
                 severity="high",
                 category="liquidity",
                 evidence=(
-                    f"Projected cash reaches {cash_flow.lowest_projected_cash} {ccy} "
-                    f"(first negative on {cash_flow.first_shortfall_date.isoformat()})."
+                    f"Projected cash drops to {cash_flow.lowest_projected_cash} {ccy} "
+                    f"(first goes negative on {cash_flow.first_shortfall_date.isoformat()})."
                 ),
                 affected_period=f"{as_of_date.isoformat()} to {(as_of_date.fromordinal(as_of_date.toordinal() + cash_flow.horizon_days)).isoformat()}",
                 explanation=(
-                    "Expected outflows exceed current cash plus expected inflows during the projection horizon."
+                    "Expected bills and expenses are higher than your cash on hand plus expected incoming payments."
                 ),
                 suggested_next_step=(
-                    "Open Intervention Comparator to test delaying supplier payments, accelerating receivables, or trimming discretionary costs."
+                    "Open Action Simulator to test delaying supplier bills, collecting customer payments earlier, or cutting non-essential costs."
                 ),
             )
         )
@@ -115,19 +115,63 @@ def evaluate_risks(
         alerts.append(
             RiskAlert(
                 id="obligations_coverage_gap_30d",
-                title="Insufficient Cash for 30-Day Obligations",
+                title="Not Enough Cash for Upcoming Bills",
                 severity="high" if summary.current_cash_balance < summary.upcoming_obligations_30d else "medium",
                 category="obligations",
                 evidence=(
-                    f"30-day upcoming obligations total {summary.upcoming_obligations_30d} {ccy} "
-                    f"vs current cash balance of {summary.current_cash_balance} {ccy} (gap: {gap} {ccy})."
+                    f"Bills due in the next 30 days total {summary.upcoming_obligations_30d} {ccy} "
+                    f"vs {summary.current_cash_balance} {ccy} cash on hand (short by {gap} {ccy})."
                 ),
                 affected_period="Next 30 days",
                 explanation=(
-                    "Current cash on hand alone cannot cover all known payables due within 30 days without timely customer collections."
+                    "Your cash on hand today is not enough to pay all bills due in the next 30 days unless customers pay on time."
                 ),
                 suggested_next_step=(
-                    "Verify due dates on expected receivables and prioritize critical obligations."
+                    "Follow up on customer payments and check which supplier bills can be rescheduled."
+                ),
+            )
+        )
+
+    # 2b. Overdue supplier payables already past due
+    if summary.overdue_payables > 0:
+        overdue_payable_items = [
+            f"{tx.description} ({tx.counterparty})" if tx.counterparty else tx.description
+            for tx in transactions
+            if tx.transaction_type == "expense"
+            and (
+                tx.payment_status == "overdue"
+                or (tx.payment_status == "pending" and tx.due_date and tx.due_date < as_of_date)
+            )
+        ] + [
+            f"{ob.description} ({ob.counterparty})" if ob.counterparty else ob.description
+            for ob in obligations
+            if ob.obligation_type == "payable"
+            and ob.status != "paid"
+            and (ob.status == "overdue" or ob.due_date < as_of_date)
+        ]
+        sample_payables = ", ".join(overdue_payable_items[:3])
+        exceeds_cash = summary.overdue_payables > summary.current_cash_balance
+        alerts.append(
+            RiskAlert(
+                id="overdue_payables",
+                title="Past-Due Supplier Bills",
+                severity="high" if exceeds_cash else "medium",
+                category="obligations",
+                evidence=(
+                    f"You owe {summary.overdue_payables} {ccy} in past-due supplier bills ({sample_payables}) "
+                    f"while cash on hand is {summary.current_cash_balance} {ccy}."
+                ),
+                affected_period=f"As of {as_of_date.isoformat()}",
+                explanation=(
+                    "These bills are already past their due date and need immediate payment or supplier renegotiation."
+                    + (
+                        " Your current cash on hand cannot cover them alone."
+                        if exceeds_cash
+                        else ""
+                    )
+                ),
+                suggested_next_step=(
+                    "Open Action Simulator to test splitting or delaying supplier payments, or collect past-due customer invoices first."
                 ),
             )
         )
@@ -198,16 +242,16 @@ def evaluate_risks(
         alerts.append(
             RiskAlert(
                 id="overdue_receivables",
-                title="Overdue Customer Receivables",
+                title="Late Customer Payments",
                 severity="high",
                 category="receivables",
                 evidence=(
-                    f"{summary.overdue_receivables} {ccy} in overdue receivables "
-                    f"(items: {sample})."
+                    f"Customers owe {summary.overdue_receivables} {ccy} past the due date "
+                    f"({sample})."
                 ),
                 affected_period=f"As of {as_of_date.isoformat()}",
-                explanation="Uncollected past-due invoices reduce realized liquidity and are excluded from baseline cash inflows until resolved.",
-                suggested_next_step="Follow up on overdue invoices or simulate partial collection in Intervention Comparator.",
+                explanation="Unpaid late customer invoices are not counted as available cash until you receive the money.",
+                suggested_next_step="Follow up with customers or test partial/late collection in the Decision Lab.",
             )
         )
 
@@ -224,20 +268,20 @@ def evaluate_risks(
         if total_tagged > 0:
             top_customer, top_amount = max(customer_totals.items(), key=lambda kv: kv[1])
             share_pct = q2((top_amount / total_tagged) * Decimal("100"))
-            if share_pct >= Decimal("40.00") and len(customer_totals) >= 2:
+            if share_pct >= Decimal("40.00") and (len(customer_totals) >= 2 or customer_tagged_income_count >= 2):
                 alerts.append(
                     RiskAlert(
                         id="customer_concentration",
-                        title="High Single-Customer Dependence",
+                        title="Heavy Reliance on One Customer",
                         severity="medium" if share_pct < Decimal("65") else "high",
                         category="concentration",
                         evidence=(
-                            f"Customer '{top_customer}' accounts for {share_pct}% "
-                            f"({top_amount} {ccy} of {q2(total_tagged)} {ccy} customer-tagged income)."
+                            f"'{top_customer}' brings in {share_pct}% of your customer-tagged income "
+                            f"({top_amount} {ccy} out of {q2(total_tagged)} {ccy})."
                         ),
                         affected_period="Recorded history",
-                        explanation="Heavy reliance on one customer increases liquidity vulnerability if that customer delays payment.",
-                        suggested_next_step="Simulate a payment delay from this customer in What-if Decision Lab.",
+                        explanation="If this single customer pays late or cancels an order, your cash flow is immediately at risk.",
+                        suggested_next_step="Test a payment delay from this customer in the What-if Decision Lab.",
                     )
                 )
 

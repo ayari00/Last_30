@@ -5,8 +5,10 @@ from datetime import date, timedelta
 from fastapi.testclient import TestClient
 
 from app.schemas.ai_assist import (
+    AIChartPoint,
     AIForecastReview,
     AIRadarBrief,
+    AIRadarDashboardResponse,
     AIScenarioSuggestionsResponse,
     SuggestedWhatIf,
 )
@@ -146,3 +148,56 @@ def test_ai_radar_brief_forecast_review_and_scenario_suggestions(
     )
     assert sugg_resp.status_code == 200
     assert sugg_resp.json()["suggestions"][0]["title"] == "Harvest delayed 30 days"
+
+    # 6. Full AI Radar Dashboard (AI chart points + chart readings + risk summary + stress tests)
+    assert (
+        client.post(
+            f"/api/businesses/{biz_id}/radar/ai-dashboard",
+            json={"consent_to_send_to_ai": False, "horizon_days": 30, "step": "weekly"},
+        ).status_code
+        == 403
+    )
+
+    dash_stub = StubAIProvider(
+        result=AIRadarDashboardResponse(
+            executive_summary="You have 4500.00 TND on hand today, with a 6000.00 TND bill due before MedBuyer pays 9000.00 TND.",
+            cash_flow_graph_points=[
+                AIChartPoint(
+                    period_label="2026-11-02",
+                    projected_cash="4500.00",
+                    low_cash="4200.00",
+                    high_cash="4800.00",
+                ),
+                AIChartPoint(
+                    period_label="2026-11-09",
+                    projected_cash="-1500.00",
+                    low_cash="-2200.00",
+                    high_cash="500.00",
+                ),
+            ],
+            cash_flow_graph_insight="Cash dips below zero in week 2 when MillCo's bill comes due before MedBuyer pays.",
+            monthly_trend_graph_insight="No completed historical months are recorded yet; add past invoices for stronger trend insight.",
+            risk_alerts_summary="Prioritize covering or rescheduling the 6000.00 TND MillCo bill before day 8.",
+            key_vulnerabilities=["Timing mismatch between day-8 supplier bill and day-12 customer payment."],
+            data_gaps=["Add 2+ months of past paid transactions to unlock runway calculation."],
+            suggested_scenarios=[
+                SuggestedWhatIf(
+                    title="MedBuyer pays 15 days late",
+                    prompt="MedBuyer delays payment by 15 days.",
+                    rationale="Checks how much extra cash buffer you need if MedBuyer pays late.",
+                )
+            ],
+            disclaimer="AI guidance grounded in your recorded figures.",
+        )
+    )
+    monkeypatch.setattr("app.api.ai.get_ai_provider", lambda: dash_stub)
+    dash_resp = client.post(
+        f"/api/businesses/{biz_id}/radar/ai-dashboard",
+        params={"as_of_date": as_of.isoformat()},
+        json={"consent_to_send_to_ai": True, "horizon_days": 30, "step": "weekly"},
+    )
+    assert dash_resp.status_code == 200
+    body = dash_resp.json()
+    assert len(body["cash_flow_graph_points"]) == 2
+    assert "MillCo" in body["cash_flow_graph_insight"]
+    assert '"cash_on_hand": "4500.00"' in dash_stub.last_user_prompt

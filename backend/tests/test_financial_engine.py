@@ -174,3 +174,53 @@ def test_statistical_anomaly_detection_and_walk_forward_eval(client: TestClient)
     assert risks["anomaly_detection_active"] is True
     assert len(risks["anomalies"]) == 1
     assert risks["anomalies"][0]["description"] == "Emergency generator repair"
+
+
+def test_radar_resilience_overdue_payables_and_single_customer_concentration(
+    client: TestClient,
+) -> None:
+    """Verify overdue supplier bills and 100% single-customer dependence trigger Radar risk alerts."""
+    biz_id = _create_business(client, opening="3000.00")
+    as_of = date(2026, 12, 5)
+
+    txs = [
+        ("2026-10-10", "First batch", "1200.00", "income", "OliveExport", "paid", None),
+        ("2026-10-20", "Fuel", "850.00", "expense", "FuelCo", "paid", None),
+        ("2026-11-12", "Main seasonal harvest delivery", "14000.00", "income", "OliveExport", "pending", "2026-11-18"),
+        ("2026-11-20", "Seasonal labor & milling", "8500.00", "expense", "MillCoop", "pending", "2026-11-24"),
+    ]
+    for tx_date, desc, amt, tx_type, party, status, due in txs:
+        payload = {
+            "transaction_date": tx_date,
+            "description": desc,
+            "amount": amt,
+            "currency": "TND",
+            "transaction_type": tx_type,
+            "category": "operations",
+            "counterparty": party,
+            "payment_status": status,
+        }
+        if due is not None:
+            payload["due_date"] = due
+        resp = client.post(f"/api/businesses/{biz_id}/transactions", json=payload)
+        assert resp.status_code == 201
+
+    summary = client.get(
+        f"/api/businesses/{biz_id}/financial-summary",
+        params={"as_of_date": as_of.isoformat()},
+    ).json()
+    assert Decimal(summary["current_cash_balance"]) == Decimal("3350.00")
+    assert Decimal(summary["overdue_receivables"]) == Decimal("14000.00")
+    assert Decimal(summary["overdue_payables"]) == Decimal("8500.00")
+    assert Decimal(summary["upcoming_obligations_30d"]) == Decimal("0.00")
+
+    risks = client.get(
+        f"/api/businesses/{biz_id}/risks",
+        params={"horizon_days": 30, "as_of_date": as_of.isoformat()},
+    ).json()
+    by_id = {a["id"]: a for a in risks["alerts"]}
+    assert "overdue_receivables" in by_id
+    assert by_id["overdue_receivables"]["severity"] == "high"
+    assert "overdue_payables" in by_id
+    assert by_id["overdue_payables"]["severity"] == "high"
+    assert "customer_concentration" in by_id

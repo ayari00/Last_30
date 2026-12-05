@@ -36,21 +36,21 @@ def build_local_radar_intelligence(
     # 1. Executive Summary grounded strictly in real figures
     if cash_flow.first_shortfall_date is not None:
         cash_headline = (
-            f"Current cash is {summary.current_cash_balance} {ccy}, but projected liquidity turns "
-            f"negative on {cash_flow.first_shortfall_date.isoformat()} (trough: {cash_flow.lowest_projected_cash} {ccy})."
+            f"You have {summary.current_cash_balance} {ccy} on hand today, and expected cash drops "
+            f"below zero on {cash_flow.first_shortfall_date.isoformat()} (lowest point: {cash_flow.lowest_projected_cash} {ccy})."
         )
     else:
         cash_headline = (
-            f"Current cash is {summary.current_cash_balance} {ccy} and remains positive across the "
-            f"{cash_flow.horizon_days}-day forecast (ending at {cash_flow.projected_ending_cash} {ccy})."
+            f"You have {summary.current_cash_balance} {ccy} on hand today and stay positive over the next "
+            f"{cash_flow.horizon_days} days (ending around {cash_flow.projected_ending_cash} {ccy})."
         )
 
     if ml_output.trend_direction == "improving" and ml_output.monthly_slope is not None:
-        trend_sentence = f" Historical monthly net cash flow shows an improving slope (+{ml_output.monthly_slope} {ccy}/month)."
+        trend_sentence = f" Your monthly net cash flow has been improving (+{ml_output.monthly_slope} {ccy}/month)."
     elif ml_output.trend_direction == "declining" and ml_output.monthly_slope is not None:
-        trend_sentence = f" Historical monthly net cash flow shows a declining slope ({ml_output.monthly_slope} {ccy}/month)."
+        trend_sentence = f" Your monthly net cash flow has been declining ({ml_output.monthly_slope} {ccy}/month)."
     elif ml_output.trend_direction == "stable":
-        trend_sentence = " Historical monthly net cash flow has been broadly stable."
+        trend_sentence = " Your monthly net cash flow has been steady."
     else:
         trend_sentence = ""
 
@@ -60,13 +60,12 @@ def build_local_radar_intelligence(
     if ml_output.evaluated and ml_output.model_comparisons:
         best = next((m for m in ml_output.model_comparisons if m.selected), ml_output.model_comparisons[0])
         forecast_reliability = (
-            f"Forecast calibrated with {best.display_name} "
-            f"(average historical variance: {best.mae} {ccy})."
+            f"Based on your {best.display_name} pattern (past prediction error: {best.mae} {ccy})."
         )
     else:
         forecast_reliability = (
-            "Forecast is built from your scheduled payables, receivables, and entered estimates. "
-            "Add at least 30 days of historical transactions to enable trend calibration."
+            "Built from your unpaid bills, expected customer payments, and estimates. "
+            "Add at least 30 days of paid transactions to unlock trend forecasting."
         )
 
     # 3. Timing & seasonality observations
@@ -76,20 +75,24 @@ def build_local_radar_intelligence(
     first_in = next((p for p in cash_flow.projection if p.expected_inflows > 0), None)
     if first_out and first_in and first_out.date < first_in.date:
         timing_notes.append(
-            f"Cash timing gap: outflows begin on {first_out.date.isoformat()} ({first_out.expected_outflows} {ccy}) "
-            f"before expected inflows arrive on {first_in.date.isoformat()} ({first_in.expected_inflows} {ccy})."
+            f"Timing squeeze: bills of {first_out.expected_outflows} {ccy} are due on {first_out.date.isoformat()} "
+            f"before customer money arrives on {first_in.date.isoformat()} ({first_in.expected_inflows} {ccy})."
+        )
+    if summary.overdue_payables > 0:
+        timing_notes.append(
+            f"You owe {summary.overdue_payables} {ccy} in past-due supplier bills that need urgent attention."
         )
     if summary.overdue_receivables > 0:
         timing_notes.append(
-            f"{summary.overdue_receivables} {ccy} in overdue receivables are excluded from automatic forecast inflows until collected."
+            f"{summary.overdue_receivables} {ccy} in late customer invoices are excluded from incoming cash until paid."
         )
     if business.business_type in ("agriculture", "cooperative") or business.industry.lower() == "agriculture":
         timing_notes.append(
-            "Agricultural cycle check: verify input costs and seasonal harvest/buyer payment dates in Financial Data."
+            "Seasonal check: double-check harvest and supplier payment dates in Financial Data."
         )
     if not timing_notes:
         timing_notes.append(
-            f"Scheduled inflows and outflows remain balanced over the {cash_flow.horizon_days}-day window."
+            f"Money coming in and bills going out stay balanced over the next {cash_flow.horizon_days} days."
         )
 
     # 4. Data-driven What-if suggestions (no LLM needed!)

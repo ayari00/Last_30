@@ -590,6 +590,25 @@ export interface AIScenarioSuggestionsResponse {
   suggestions: SuggestedWhatIf[];
 }
 
+export interface AIChartPoint {
+  period_label: string;
+  projected_cash: string;
+  low_cash: string;
+  high_cash: string;
+}
+
+export interface AIRadarDashboardResponse {
+  executive_summary: string;
+  cash_flow_graph_points: AIChartPoint[];
+  cash_flow_graph_insight: string;
+  monthly_trend_graph_insight: string;
+  risk_alerts_summary: string;
+  key_vulnerabilities: string[];
+  data_gaps: string[];
+  suggested_scenarios: SuggestedWhatIf[];
+  disclaimer: string;
+}
+
 export interface ResetWorkspaceResponse {
   reset: boolean;
   scope: 'workspace' | 'business';

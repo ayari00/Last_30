@@ -18,9 +18,7 @@ export type PageKey = 'dashboard' | 'decision-lab' | 'interventions' | 'financia
 interface LayoutProps {
   activePage: PageKey;
   onNavigate: (page: PageKey) => void;
-  businesses: Business[];
   selectedBusiness: Business | null;
-  onSelectBusiness: (id: number) => void;
   backendHealthy: boolean | null;
   children: ReactNode;
 }
@@ -61,9 +59,7 @@ const NAV_ITEMS: { key: PageKey; label: string; subtitle: string; icon: typeof A
 export function Layout({
   activePage,
   onNavigate,
-  businesses,
   selectedBusiness,
-  onSelectBusiness,
   backendHealthy,
   children,
 }: LayoutProps) {
@@ -90,7 +86,7 @@ export function Layout({
               <ShieldAlert className="h-5 w-5 text-white" />
             </div>
             <div>
-              <span className="text-lg font-bold tracking-tight">LAST 30</span>
+              <span className="text-lg font-bold tracking-tight">AHEAD</span>
               <p className="text-[11px] text-slate-300 leading-tight">NOVIX Decision Intel</p>
             </div>
           </div>
@@ -166,21 +162,7 @@ export function Layout({
           </div>
 
           <div className="flex items-center gap-2.5">
-            {businesses.length > 0 ? (
-              <select
-                id="business-select"
-                aria-label="Active Business"
-                value={selectedBusiness?.id ?? ''}
-                onChange={(e) => onSelectBusiness(Number(e.target.value))}
-                className="text-sm font-medium bg-[#EEF4F8] border border-slate-200 rounded-lg px-3 py-1.5 text-[#14243A] focus:outline-none focus:ring-2 focus:ring-[#2463A6]"
-              >
-                {businesses.map((biz) => (
-                  <option key={biz.id} value={biz.id}>
-                    {biz.name} ({biz.currency})
-                  </option>
-                ))}
-              </select>
-            ) : (
+            {!selectedBusiness && (
               <button
                 type="button"
                 onClick={() => onNavigate('settings')}

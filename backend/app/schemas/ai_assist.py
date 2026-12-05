@@ -1,5 +1,6 @@
 """Pydantic schemas for AI-assisted Radar, Forecasting, and Decision Lab suggestions."""
 
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -15,6 +16,25 @@ class SuggestedWhatIf(BaseModel):
     title: str
     prompt: str
     rationale: str
+
+
+class AIChartPoint(BaseModel):
+    period_label: str
+    projected_cash: Decimal
+    low_cash: Decimal
+    high_cash: Decimal
+
+
+class AIRadarDashboardResponse(BaseModel):
+    executive_summary: str
+    cash_flow_graph_points: list[AIChartPoint] = Field(default_factory=list)
+    cash_flow_graph_insight: str
+    monthly_trend_graph_insight: str
+    risk_alerts_summary: str
+    key_vulnerabilities: list[str] = Field(default_factory=list)
+    data_gaps: list[str] = Field(default_factory=list)
+    suggested_scenarios: list[SuggestedWhatIf] = Field(default_factory=list)
+    disclaimer: str
 
 
 class AIRadarBrief(BaseModel):

@@ -3,8 +3,14 @@
 import json
 
 from app.models.business import Business
+from app.models.obligation import FinancialObligation
+from app.models.transaction import Transaction
 from app.prompts.radar_analysis import RADAR_ANALYSIS_SYSTEM_PROMPT
-from app.schemas.ai_assist import AIRadarBrief, AIScenarioSuggestionsResponse
+from app.schemas.ai_assist import (
+    AIRadarBrief,
+    AIRadarDashboardResponse,
+    AIScenarioSuggestionsResponse,
+)
 from app.schemas.financial import CashFlowResponse, FinancialSummaryResponse, RisksResponse
 from app.services.ai.base import AIProvider
 
@@ -108,4 +114,127 @@ def generate_scenario_suggestions(
         ),
         user_prompt=user_prompt,
         response_model=AIScenarioSuggestionsResponse,
+    )
+
+
+def _select_chart_checkpoints(labels: list[str], max_points: int = 11) -> list[str]:
+    if len(labels) <= max_points:
+        return labels
+    step_idx = (len(labels) - 1) / float(max_points - 1)
+    indices = sorted({0, len(labels) - 1, *(round(i * step_idx) for i in range(max_points))})
+    return [labels[i] for i in indices]
+
+
+def generate_radar_ai_dashboard(
+    provider: AIProvider,
+    business: Business,
+    summary: FinancialSummaryResponse,
+    cash_flow: CashFlowResponse,
+    risks: RisksResponse,
+    transactions: list[Transaction],
+    obligations: list[FinancialObligation],
+) -> AIRadarDashboardResponse:
+    """Generate AI cash-flow forecast points, chart explanations, risk commentary, and stress tests."""
+    target_labels = _select_chart_checkpoints([p.period_label for p in cash_flow.projection])
+
+    unpaid_items = [
+        {
+            "description": tx.description,
+            "direction": "customer_owes_you" if tx.transaction_type == "income" else "you_owe_supplier",
+            "amount": str(tx.amount),
+            "due_date": (tx.due_date or tx.transaction_date).isoformat(),
+            "counterparty": tx.counterparty,
+            "status": tx.payment_status,
+        }
+        for tx in transactions
+        if tx.payment_status != "paid"
+    ] + [
+        {
+            "description": ob.description,
+            "direction": "customer_owes_you" if ob.obligation_type == "receivable" else "you_owe_supplier",
+            "amount": str(ob.amount),
+            "due_date": ob.due_date.isoformat(),
+            "counterparty": ob.counterparty,
+            "status": ob.status,
+        }
+        for ob in obligations
+        if ob.status != "paid"
+    ]
+
+    recent_paid = [
+        {
+            "date": tx.transaction_date.isoformat(),
+            "type": tx.transaction_type,
+            "amount": str(tx.amount),
+            "description": tx.description,
+            "counterparty": tx.counterparty,
+        }
+        for tx in transactions[-12:]
+        if tx.payment_status == "paid"
+    ]
+
+    payload = {
+        "business": {
+            "name": business.name,
+            "business_type": business.business_type,
+            "industry": business.industry,
+            "currency": business.currency,
+        },
+        "as_of_date": summary.as_of_date.isoformat(),
+        "horizon_days": cash_flow.horizon_days,
+        "cash_on_hand": str(summary.current_cash_balance),
+        "net_cash_flow": str(summary.net_realized_cash_flow),
+        "paid_income_total": str(summary.realized_income),
+        "paid_expenses_total": str(summary.realized_expenses),
+        "unpaid_customer_invoices_total": str(summary.outstanding_receivables),
+        "past_due_customer_invoices_total": str(summary.overdue_receivables),
+        "unpaid_supplier_bills_total": str(summary.outstanding_payables),
+        "past_due_supplier_bills_total": str(summary.overdue_payables),
+        "upcoming_bills_30d": str(summary.upcoming_obligations_30d),
+        "upcoming_bills_90d": str(summary.upcoming_obligations_90d),
+        "monthly_trends": [
+            {
+                "month": m.month,
+                "actual_income": str(m.actual_income),
+                "actual_expenses": str(m.actual_expenses),
+                "net_cash": str(m.actual_income - m.actual_expenses),
+            }
+            for m in cash_flow.monthly_trends
+        ],
+        "unpaid_or_past_due_items": unpaid_items[:20],
+        "recent_paid_transactions": recent_paid,
+        "active_risk_alerts": [
+            {"title": a.title, "severity": a.severity, "evidence": a.evidence}
+            for a in risks.alerts
+        ],
+        "target_period_labels": target_labels,
+    }
+
+    system_prompt = (
+        "You are the Resilience Radar AI analyst for LAST 30. Write in simple, plain everyday "
+        "business English that any startup or small-business founder can immediately understand "
+        "(avoid dense accounting jargon like 'realized liquidity', 'trough', or 'variance'). "
+        "Use ONLY facts, amounts, counterparties, and dates grounded in the supplied JSON. "
+        "For cash_flow_graph_points, return one entry for EVERY label in target_period_labels in "
+        "exact order, starting near cash_on_hand and projecting realistic projected_cash, low_cash "
+        "(pessimistic case: e.g. unpaid bills hit and late invoices stay unpaid), and high_cash "
+        "(optimistic case: e.g. customers pay past-due invoices). Output ONLY valid JSON matching the schema."
+    )
+
+    user_prompt = (
+        "Analyze this business's real financial data and generate:\n"
+        "1. executive_summary: 2 clear sentences summarizing cash health today and over the forecast period.\n"
+        "2. cash_flow_graph_points: projected_cash, low_cash, and high_cash for each target_period_labels checkpoint.\n"
+        "3. cash_flow_graph_insight: plain-English explanation of what the cash forecast graph shows and why.\n"
+        "4. monthly_trend_graph_insight: plain-English analysis of the monthly income vs. expenses bar chart.\n"
+        "5. risk_alerts_summary: clear summary of the most urgent risk(s) and what to fix first.\n"
+        "6. key_vulnerabilities & data_gaps: short, clear bullet points.\n"
+        "7. suggested_scenarios: 3 tailored what-if stress tests grounded in real counterparties/amounts.\n\n"
+        + json.dumps(payload, indent=2)
+    )
+
+    return provider.generate_structured_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        response_model=AIRadarDashboardResponse,
     )
