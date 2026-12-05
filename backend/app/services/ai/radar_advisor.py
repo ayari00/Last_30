@@ -161,16 +161,19 @@ def generate_radar_ai_dashboard(
         if ob.status != "paid"
     ]
 
-    recent_paid = [
+    recent_transactions = [
         {
             "date": tx.transaction_date.isoformat(),
+            "due_date": tx.due_date.isoformat() if tx.due_date else None,
             "type": tx.transaction_type,
+            "category": tx.category,
             "amount": str(tx.amount),
             "description": tx.description,
             "counterparty": tx.counterparty,
+            "status": tx.payment_status,
+            "is_estimate": tx.is_estimate,
         }
-        for tx in transactions[-12:]
-        if tx.payment_status == "paid"
+        for tx in transactions[-20:]
     ]
 
     payload = {
@@ -179,6 +182,8 @@ def generate_radar_ai_dashboard(
             "business_type": business.business_type,
             "industry": business.industry,
             "currency": business.currency,
+            "opening_cash_balance": str(business.opening_cash_balance),
+            "notes": business.notes,
         },
         "as_of_date": summary.as_of_date.isoformat(),
         "horizon_days": cash_flow.horizon_days,
@@ -202,18 +207,29 @@ def generate_radar_ai_dashboard(
             for m in cash_flow.monthly_trends
         ],
         "unpaid_or_past_due_items": unpaid_items[:20],
-        "recent_paid_transactions": recent_paid,
-        "active_risk_alerts": [
-            {"title": a.title, "severity": a.severity, "evidence": a.evidence}
+        "recent_transactions": recent_transactions,
+        "detected_signals": [
+            {"id": a.id, "title": a.title, "severity": a.severity, "evidence": a.evidence}
             for a in risks.alerts
+        ],
+        "statistical_outliers": [
+            {
+                "date": anom.transaction_date.isoformat(),
+                "description": anom.description,
+                "amount": str(anom.amount),
+                "note": anom.deviation_note,
+            }
+            for anom in risks.anomalies
         ],
         "target_period_labels": target_labels,
     }
 
     system_prompt = (
-        "You are the Resilience Radar AI analyst for LAST 30. Write in simple, plain everyday "
+        "You are the Resilience Radar AI analyst for AHEAD. Write in simple, plain everyday "
         "business English that any startup or small-business founder can immediately understand "
         "(avoid dense accounting jargon like 'realized liquidity', 'trough', or 'variance'). "
+        "Adapt every warning, chart reading, and suggested stress test specifically to the business's "
+        "context (business_type, industry, notes, transaction descriptions, counterparties, and timing). "
         "Use ONLY facts, amounts, counterparties, and dates grounded in the supplied JSON. "
         "For cash_flow_graph_points, return one entry for EVERY label in target_period_labels in "
         "exact order, starting near cash_on_hand and projecting realistic projected_cash, low_cash "
@@ -222,14 +238,19 @@ def generate_radar_ai_dashboard(
     )
 
     user_prompt = (
-        "Analyze this business's real financial data and generate:\n"
+        "Analyze this business's context and real financial data and generate:\n"
         "1. executive_summary: 2 clear sentences summarizing cash health today and over the forecast period.\n"
         "2. cash_flow_graph_points: projected_cash, low_cash, and high_cash for each target_period_labels checkpoint.\n"
         "3. cash_flow_graph_insight: plain-English explanation of what the cash forecast graph shows and why.\n"
         "4. monthly_trend_graph_insight: plain-English analysis of the monthly income vs. expenses bar chart.\n"
         "5. risk_alerts_summary: clear summary of the most urgent risk(s) and what to fix first.\n"
-        "6. key_vulnerabilities & data_gaps: short, clear bullet points.\n"
-        "7. suggested_scenarios: 3 tailored what-if stress tests grounded in real counterparties/amounts.\n\n"
+        "6. risk_alerts: 2 to 5 context-aware Risks & Warnings cards written specifically for this business "
+        "(each with id, title, severity high/medium/low, category, evidence citing exact numbers/counterparties, "
+        "plain-English explanation tailored to their industry/notes, affected_period, recommended_action "
+        "'interventions' | 'decision-lab' | 'financial-data', and concise action_label like 'Compare Action Plans' or 'Test in Decision Lab').\n"
+        "7. key_vulnerabilities & data_gaps: short, clear bullet points.\n"
+        "8. suggested_scenarios: 3 context-aware What-If stress tests tailored to this specific business's "
+        "industry, customers, suppliers, and bills (each prompt ready to simulate in the Decision Lab).\n\n"
         + json.dumps(payload, indent=2)
     )
 

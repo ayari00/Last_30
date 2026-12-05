@@ -9,6 +9,7 @@ from app.schemas.ai_assist import (
     AIForecastReview,
     AIRadarBrief,
     AIRadarDashboardResponse,
+    AIRiskWarning,
     AIScenarioSuggestionsResponse,
     SuggestedWhatIf,
 )
@@ -178,6 +179,19 @@ def test_ai_radar_brief_forecast_review_and_scenario_suggestions(
             cash_flow_graph_insight="Cash dips below zero in week 2 when MillCo's bill comes due before MedBuyer pays.",
             monthly_trend_graph_insight="No completed historical months are recorded yet; add past invoices for stronger trend insight.",
             risk_alerts_summary="Prioritize covering or rescheduling the 6000.00 TND MillCo bill before day 8.",
+            risk_alerts=[
+                AIRiskWarning(
+                    id="millco_shortfall",
+                    title="Upcoming MillCo Bill Exceeds Cash on Hand",
+                    severity="high",
+                    category="obligations",
+                    evidence="6000.00 TND due to MillCo in 8 days while cash on hand is 4500.00 TND.",
+                    explanation="For an olive exporter, waiting until MedBuyer pays on day 12 creates a temporary 1500.00 TND cash crunch.",
+                    affected_period="Next 12 days",
+                    recommended_action="interventions",
+                    action_label="Compare Action Plans",
+                )
+            ],
             key_vulnerabilities=["Timing mismatch between day-8 supplier bill and day-12 customer payment."],
             data_gaps=["Add 2+ months of past paid transactions to unlock runway calculation."],
             suggested_scenarios=[
@@ -199,5 +213,8 @@ def test_ai_radar_brief_forecast_review_and_scenario_suggestions(
     assert dash_resp.status_code == 200
     body = dash_resp.json()
     assert len(body["cash_flow_graph_points"]) == 2
+    assert len(body["risk_alerts"]) == 1
+    assert body["risk_alerts"][0]["title"] == "Upcoming MillCo Bill Exceeds Cash on Hand"
     assert "MillCo" in body["cash_flow_graph_insight"]
     assert '"cash_on_hand": "4500.00"' in dash_stub.last_user_prompt
+    assert '"business_type": "agriculture"' in dash_stub.last_user_prompt

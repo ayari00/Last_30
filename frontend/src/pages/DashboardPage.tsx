@@ -914,8 +914,15 @@ export function DashboardPage({
                 <div className="flex items-center gap-2">
                   <ShieldAlert className="h-5 w-5 text-[#2463A6]" />
                   <h2 className="text-base font-semibold text-[#14243A]">
-                    Risks &amp; Warnings{risks.alerts.length > 0 ? ` (${risks.alerts.length})` : ''}
+                    Risks &amp; Warnings
+                    {aiDashboard && aiDashboard.risk_alerts.length > 0
+                      ? ` (${aiDashboard.risk_alerts.length})`
+                      : ''}
                   </h2>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF4F8] text-[10px] font-semibold text-[#2463A6]">
+                    <Sparkles className="h-3 w-3" />
+                    AI Generated
+                  </span>
                 </div>
                 {risks.anomalies.length > 0 && (
                   <span
@@ -937,22 +944,24 @@ export function DashboardPage({
                 </div>
               )}
 
-              {risks.alerts.length === 0 ? (
+              {aiLoading && !aiDashboard ? (
+                <div className="rounded-lg bg-[#F7F9FB] border border-slate-200 p-4 text-xs text-[#5C6B7A]">
+                  Generating AI risks &amp; warnings from your business context and data...
+                </div>
+              ) : !aiDashboard ? (
+                <div className="rounded-lg bg-rose-50 border border-rose-200 p-4 text-xs text-rose-700">
+                  {aiError ?? 'AI risks & warnings could not be generated.'}
+                </div>
+              ) : aiDashboard.risk_alerts.length === 0 ? (
                 <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-800 flex items-center gap-2">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  No late bills, unpaid-invoice risks, or cash shortages detected for this period.
+                  No late bills, unpaid-invoice risks, or cash shortages flagged by AI for this period.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {risks.alerts.map((alert) => {
-                    const actionPage: PageKey =
-                      alert.category === 'liquidity' || alert.category === 'obligations'
-                        ? 'interventions'
-                        : 'decision-lab';
-                    const actionLabel =
-                      actionPage === 'interventions'
-                        ? 'Compare Action Plans'
-                        : 'Test in Decision Lab';
+                  {aiDashboard.risk_alerts.map((alert) => {
+                    const actionPage: PageKey = alert.recommended_action ?? 'decision-lab';
+                    const actionLabel = alert.action_label || 'Test in Decision Lab';
 
                     return (
                       <div

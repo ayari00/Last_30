@@ -597,12 +597,25 @@ export interface AIChartPoint {
   high_cash: string;
 }
 
+export interface AIRiskWarning {
+  id: string;
+  title: string;
+  severity: 'high' | 'medium' | 'low';
+  category: string;
+  evidence: string;
+  explanation: string;
+  affected_period: string;
+  recommended_action: 'interventions' | 'decision-lab' | 'financial-data';
+  action_label: string;
+}
+
 export interface AIRadarDashboardResponse {
   executive_summary: string;
   cash_flow_graph_points: AIChartPoint[];
   cash_flow_graph_insight: string;
   monthly_trend_graph_insight: string;
   risk_alerts_summary: string;
+  risk_alerts: AIRiskWarning[];
   key_vulnerabilities: string[];
   data_gaps: string[];
   suggested_scenarios: SuggestedWhatIf[];
