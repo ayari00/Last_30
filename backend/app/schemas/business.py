@@ -57,3 +57,20 @@ class BusinessResponse(BusinessBase):
     id: int
     created_at: datetime
     updated_at: datetime
+
+
+class ResetWorkspaceRequest(BaseModel):
+    confirm: bool = False
+
+
+class ResetWorkspaceResponse(BaseModel):
+    reset: bool
+    scope: Literal["workspace", "business"]
+    deleted_businesses: int = 0
+    deleted_transactions: int = 0
+    deleted_obligations: int = 0
+    deleted_events: int = 0
+    deleted_scenarios: int = 0
+    deleted_interventions: int = 0
+    deleted_documents: int = 0
+    deleted_forecast_snapshots: int = 0

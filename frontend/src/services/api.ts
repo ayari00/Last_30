@@ -25,6 +25,7 @@ import type {
   InterventionParameters,
   ObligationCreatePayload,
   RadarIntelligence,
+  ResetWorkspaceResponse,
   RisksResponse,
   Scenario,
   ScenarioParameters,
@@ -88,6 +89,16 @@ export const api = {
     request<Business>(`/api/businesses/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
+    }),
+  resetBusinessData: (id: number) =>
+    request<ResetWorkspaceResponse>(`/api/businesses/${id}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true }),
+    }),
+  resetAllWorkspace: () =>
+    request<ResetWorkspaceResponse>('/api/businesses/reset-all', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true }),
     }),
 
   listTransactions: (businessId: number) =>

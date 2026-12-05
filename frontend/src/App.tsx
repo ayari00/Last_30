@@ -17,6 +17,7 @@ export function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [backendHealthy, setBackendHealthy] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
 
   const refreshBusinesses = useCallback(async (preferredId?: number) => {
     try {
@@ -151,10 +152,34 @@ export function App() {
               key={selectedBusiness?.id ?? 'new'}
               business={selectedBusiness}
               businesses={businesses}
-              onSelectBusiness={setSelectedBusinessId}
+              onSelectBusiness={(id) => {
+                setResetNotice(null);
+                setSelectedBusinessId(id);
+              }}
               onNavigate={setActivePage}
+              initialNotice={resetNotice}
               onSaved={async (saved) => {
+                setResetNotice(null);
                 await refreshBusinesses(saved.id);
+              }}
+              onResetBusinessData={async () => {
+                setSelectedScenarioId(null);
+                setDraftPrompt('');
+                await refreshTransactions(selectedBusinessId);
+                setResetNotice(
+                  'All financial records, scenarios, interventions, and documents for this business have been cleared.',
+                );
+              }}
+              onResetAllWorkspace={async () => {
+                setBusinesses([]);
+                setSelectedBusinessId(null);
+                setSelectedScenarioId(null);
+                setDraftPrompt('');
+                setTransactions([]);
+                setResetNotice(
+                  'Everything has been reset. Create a new business profile to start fresh.',
+                );
+                await refreshBusinesses();
               }}
             />
           )}

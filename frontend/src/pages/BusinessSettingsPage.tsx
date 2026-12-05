@@ -8,8 +8,10 @@ import {
   Coins,
   Plus,
   Rocket,
+  RotateCcw,
   Sprout,
   Store,
+  Trash2,
   Users,
 } from 'lucide-react';
 import type { PageKey } from '../components/Layout';
@@ -22,7 +24,10 @@ interface BusinessSettingsPageProps {
   businesses: Business[];
   onSelectBusiness: (id: number) => void;
   onNavigate: (page: PageKey) => void;
+  initialNotice?: string | null;
   onSaved: (saved: Business) => Promise<void>;
+  onResetBusinessData: () => Promise<void>;
+  onResetAllWorkspace: () => Promise<void>;
 }
 
 const BUSINESS_TYPES: {
@@ -92,7 +97,10 @@ export function BusinessSettingsPage({
   businesses,
   onSelectBusiness,
   onNavigate,
+  initialNotice = null,
   onSaved,
+  onResetBusinessData,
+  onResetAllWorkspace,
 }: BusinessSettingsPageProps) {
   const [mode, setMode] = useState<'edit' | 'create'>(business ? 'edit' : 'create');
   const [name, setName] = useState(business?.name ?? '');
@@ -114,7 +122,9 @@ export function BusinessSettingsPage({
   );
   const [notes, setNotes] = useState(business?.notes ?? '');
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [confirmResetScope, setConfirmResetScope] = useState<'business' | 'workspace' | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [message, setMessage] = useState<string | null>(initialNotice);
   const [error, setError] = useState<string | null>(null);
 
   const effectiveCurrency = (
@@ -535,6 +545,106 @@ export function BusinessSettingsPage({
               </div>
             </div>
           )}
+
+          <div className="bg-white border border-rose-200 rounded-xl p-5 space-y-3 shadow-2xs">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-rose-700">
+                  Reset &amp; Data Cleanup
+                </h3>
+                <p className="text-xs text-[#5C6B7A] mt-0.5">
+                  Clear financial records or wipe the entire workspace back to a clean slate.
+                </p>
+              </div>
+              <RotateCcw className="h-4 w-4 text-rose-600 shrink-0" />
+            </div>
+
+            {confirmResetScope === null ? (
+              <div className="flex flex-col gap-2">
+                {business && (
+                  <button
+                    type="button"
+                    disabled={resetting}
+                    onClick={() => {
+                      setError(null);
+                      setConfirmResetScope('business');
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset Current Business Data
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => {
+                    setError(null);
+                    setConfirmResetScope('workspace');
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg border border-rose-300 bg-rose-50 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Reset Everything
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3.5 space-y-3">
+                <p className="text-xs text-rose-800 leading-relaxed">
+                  {confirmResetScope === 'workspace'
+                    ? 'This will permanently delete all business profiles, transactions, obligations, scenarios, interventions, documents, and forecast snapshots.'
+                    : `This will permanently clear all transactions, obligations, scenarios, interventions, documents, and forecast snapshots for ${business?.name ?? 'this business'}, while keeping its profile.`}
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={resetting}
+                    onClick={async () => {
+                      setResetting(true);
+                      setError(null);
+                      setMessage(null);
+                      try {
+                        if (confirmResetScope === 'workspace') {
+                          await api.resetAllWorkspace();
+                          setConfirmResetScope(null);
+                          await onResetAllWorkspace();
+                          setMessage(
+                            'Everything has been reset. Create a new business profile to start fresh.',
+                          );
+                        } else if (business) {
+                          await api.resetBusinessData(business.id);
+                          setConfirmResetScope(null);
+                          await onResetBusinessData();
+                          setMessage(
+                            'All financial records, scenarios, interventions, and documents for this business have been cleared.',
+                          );
+                        }
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Failed to reset data.');
+                      } finally {
+                        setResetting(false);
+                      }
+                    }}
+                    className="flex-1 px-3 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    {resetting
+                      ? 'Resetting...'
+                      : confirmResetScope === 'workspace'
+                        ? 'Confirm Reset Everything'
+                        : 'Confirm Clear Data'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resetting}
+                    onClick={() => setConfirmResetScope(null)}
+                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-[#5C6B7A] hover:text-[#14243A] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

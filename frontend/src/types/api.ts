@@ -589,3 +589,16 @@ export interface AIForecastReview {
 export interface AIScenarioSuggestionsResponse {
   suggestions: SuggestedWhatIf[];
 }
+
+export interface ResetWorkspaceResponse {
+  reset: boolean;
+  scope: 'workspace' | 'business';
+  deleted_businesses: number;
+  deleted_transactions: number;
+  deleted_obligations: number;
+  deleted_events: number;
+  deleted_scenarios: number;
+  deleted_interventions: number;
+  deleted_documents: number;
+  deleted_forecast_snapshots: number;
+}
