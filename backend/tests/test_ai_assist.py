@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from fastapi.testclient import TestClient
 
 from app.schemas.ai_assist import (
+    AIAssistantExplainResponse,
     AIChartPoint,
     AIForecastReview,
     AIRadarBrief,
@@ -218,3 +219,31 @@ def test_ai_radar_brief_forecast_review_and_scenario_suggestions(
     assert "MillCo" in body["cash_flow_graph_insight"]
     assert '"cash_on_hand": "4500.00"' in dash_stub.last_user_prompt
     assert '"business_type": "agriculture"' in dash_stub.last_user_prompt
+
+    # 7. Multilingual 3D AI Avatar Voice-Over Assistant endpoint (en / fr / ar / tn)
+    assistant_stub = StubAIProvider(
+        result=AIAssistantExplainResponse(
+            language="fr",
+            headline="Point sur votre trésorerie",
+            spoken_script="Votre solde actuel est de 4500.00 TND avec une facture MillCo de 6000.00 TND avant le paiement de MedBuyer.",
+            key_highlights=["Solde actuel : 4500.00 TND", "Facture MillCo : 6000.00 TND"],
+            mood="caution",
+            suggested_followups=["Que faire avant le 8ème jour ?"],
+        )
+    )
+    monkeypatch.setattr("app.api.ai.get_ai_provider", lambda: assistant_stub)
+    ast_resp = client.post(
+        f"/api/businesses/{biz_id}/assistant/explain",
+        json={
+            "page": "dashboard",
+            "language": "fr",
+            "horizon_days": 30,
+            "step": "daily",
+            "as_of_date": as_of.isoformat(),
+        },
+    )
+    assert ast_resp.status_code == 200
+    ast_data = ast_resp.json()
+    assert ast_data["language"] == "fr"
+    assert ast_data["mood"] == "caution"
+    assert "4500.00 TND" in ast_data["spoken_script"]

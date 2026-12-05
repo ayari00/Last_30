@@ -1,4 +1,5 @@
 import type {
+  AIAssistantExplainResponse,
   AIExplanation,
   AIForecastReview,
   AIInterventionRecommendation,
@@ -6,6 +7,7 @@ import type {
   AIRadarDashboardResponse,
   AIScenarioSuggestionsResponse,
   AIStatus,
+  AssistantLanguage,
   Business,
   BusinessCreatePayload,
   CashFlowResponse,
@@ -353,4 +355,27 @@ export const api = {
         body: JSON.stringify({ consent_to_send_to_ai: consentToSendToAi }),
       },
     ),
+
+  explainWithAssistant: (
+    businessId: number,
+    payload: {
+      page: 'dashboard' | 'decision-lab';
+      language: AssistantLanguage;
+      horizonDays?: number;
+      step?: 'daily' | 'weekly';
+      scenarioId?: number | null;
+      question?: string;
+    },
+  ) =>
+    request<AIAssistantExplainResponse>(`/api/businesses/${businessId}/assistant/explain`, {
+      method: 'POST',
+      body: JSON.stringify({
+        page: payload.page,
+        language: payload.language,
+        horizon_days: payload.horizonDays ?? 30,
+        step: payload.step ?? 'daily',
+        scenario_id: payload.scenarioId ?? null,
+        question: payload.question ?? null,
+      }),
+    }),
 };

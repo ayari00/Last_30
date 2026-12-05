@@ -38,6 +38,9 @@ interface DecisionLabPageProps {
   business: Business | null;
   initialPrompt?: string;
   onSelectScenarioForInterventions?: (scenarioId: number) => void;
+  onActiveScenarioChange?: (scenarioId: number | null) => void;
+  assistantEnabled?: boolean;
+  onTriggerVoiceAssistant?: () => void;
 }
 
 const EVENT_TYPE_OPTIONS: { value: EventType; label: string }[] = [
@@ -132,6 +135,9 @@ export function DecisionLabPage({
   business,
   initialPrompt,
   onSelectScenarioForInterventions,
+  onActiveScenarioChange,
+  assistantEnabled = false,
+  onTriggerVoiceAssistant,
 }: DecisionLabPageProps) {
   const [prompt, setPrompt] = useState(initialPrompt ?? '');
   const [aiSuggestions, setAiSuggestions] = useState<SuggestedWhatIf[]>([]);
@@ -195,11 +201,14 @@ export function DecisionLabPage({
         const list = await api.listScenarios(bizId);
         if (!active) return;
         setScenarios(list);
-        setActiveScenario((prev) =>
-          prev && list.some((s) => s.id === prev.id)
-            ? list.find((s) => s.id === prev.id)!
-            : (list[0] ?? null),
-        );
+        setActiveScenario((prev) => {
+          const chosen =
+            prev && list.some((s) => s.id === prev.id)
+              ? list.find((s) => s.id === prev.id)!
+              : (list[0] ?? null);
+          onActiveScenarioChange?.(chosen?.id ?? null);
+          return chosen;
+        });
       } catch {
         if (active) setScenarios([]);
       }
@@ -209,7 +218,7 @@ export function DecisionLabPage({
     return () => {
       active = false;
     };
-  }, [business?.id, refreshTick]);
+  }, [business?.id, refreshTick, onActiveScenarioChange]);
 
   useEffect(() => {
     let active = true;
@@ -291,6 +300,7 @@ export function DecisionLabPage({
 
       setShowBuilder(false);
       setActiveScenario(resp.scenario);
+      onActiveScenarioChange?.(resp.scenario.id);
       setAiGraphPoints(resp.ai_graph_points);
       setRefreshTick((t) => t + 1);
     } catch (err) {
@@ -327,6 +337,7 @@ export function DecisionLabPage({
       });
       setAiGraphPoints([]);
       setActiveScenario(created);
+      onActiveScenarioChange?.(created.id);
       setRefreshTick((t) => t + 1);
       try {
         const explanation = await api.explainScenario(created.id, true);
@@ -381,14 +392,26 @@ export function DecisionLabPage({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowBuilder((prev) => !prev)}
-          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-[#14243A] hover:bg-slate-50 cursor-pointer"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          {showBuilder ? 'Hide Manual Parameters' : 'Adjust Parameters Manually'}
-        </button>
+        <div className="flex items-center gap-2">
+          {assistantEnabled && onTriggerVoiceAssistant && (
+            <button
+              type="button"
+              onClick={onTriggerVoiceAssistant}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#14243A] text-white text-xs font-medium hover:bg-[#1e3454] cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#148A83]" />
+              3D Voice Explain
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowBuilder((prev) => !prev)}
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-[#14243A] hover:bg-slate-50 cursor-pointer"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            {showBuilder ? 'Hide Manual Parameters' : 'Adjust Parameters Manually'}
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -938,6 +961,7 @@ export function DecisionLabPage({
                   onClick={() => {
                     setAiGraphPoints([]);
                     setActiveScenario(s);
+                    onActiveScenarioChange?.(s.id);
                   }}
                   className={`w-full text-left p-3 rounded-lg border text-xs space-y-1 cursor-pointer transition-colors ${
                     activeScenario.id === s.id

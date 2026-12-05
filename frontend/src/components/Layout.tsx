@@ -8,10 +8,11 @@ import {
   Plus,
   Settings,
   ShieldAlert,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { Business } from '../types/api';
+import type { AssistantSettings, Business } from '../types/api';
 
 export type PageKey = 'dashboard' | 'decision-lab' | 'interventions' | 'financial-data' | 'settings';
 
@@ -20,6 +21,8 @@ interface LayoutProps {
   onNavigate: (page: PageKey) => void;
   selectedBusiness: Business | null;
   backendHealthy: boolean | null;
+  assistantSettings: AssistantSettings;
+  onToggleAssistant: () => void;
   children: ReactNode;
 }
 
@@ -61,6 +64,8 @@ export function Layout({
   onNavigate,
   selectedBusiness,
   backendHealthy,
+  assistantSettings,
+  onToggleAssistant,
   children,
 }: LayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -162,6 +167,23 @@ export function Layout({
           </div>
 
           <div className="flex items-center gap-2.5">
+            {selectedBusiness && (
+              <button
+                type="button"
+                onClick={onToggleAssistant}
+                title="Activate or deactivate 3D AI Voice Assistant"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                  assistantSettings.enabled
+                    ? 'bg-[#EEF4F8] border-[#2463A6]/40 text-[#2463A6]'
+                    : 'bg-white border-slate-200 text-[#5C6B7A] hover:text-[#14243A]'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  3D Avatar: {assistantSettings.enabled ? 'ON' : 'OFF'}
+                </span>
+              </button>
+            )}
             {!selectedBusiness && (
               <button
                 type="button"

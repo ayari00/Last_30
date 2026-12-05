@@ -1,5 +1,6 @@
 """Pydantic schemas for AI-assisted Radar, Forecasting, and Decision Lab suggestions."""
 
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 
@@ -68,3 +69,25 @@ class AIForecastReview(BaseModel):
 
 class AIScenarioSuggestionsResponse(BaseModel):
     suggestions: list[SuggestedWhatIf]
+
+
+AssistantLanguage = Literal["en", "fr", "ar", "tn"]
+
+
+class AIAssistantExplainRequest(BaseModel):
+    page: Literal["dashboard", "decision-lab"] = "dashboard"
+    language: AssistantLanguage = "en"
+    horizon_days: int = Field(default=30, ge=7, le=180)
+    step: Literal["daily", "weekly"] = "daily"
+    scenario_id: int | None = None
+    question: str | None = Field(default=None, max_length=500)
+    as_of_date: date | None = None
+
+
+class AIAssistantExplainResponse(BaseModel):
+    language: AssistantLanguage
+    headline: str
+    spoken_script: str
+    key_highlights: list[str] = Field(default_factory=list)
+    mood: Literal["calm", "analytical", "caution", "critical"] = "analytical"
+    suggested_followups: list[str] = Field(default_factory=list)

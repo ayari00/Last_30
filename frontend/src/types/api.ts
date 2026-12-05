@@ -653,3 +653,21 @@ export interface ResetWorkspaceResponse {
   deleted_documents: number;
   deleted_forecast_snapshots: number;
 }
+
+export type AssistantLanguage = 'en' | 'fr' | 'ar' | 'tn';
+export type AssistantMood = 'calm' | 'analytical' | 'caution' | 'critical';
+
+export interface AIAssistantExplainResponse {
+  language: AssistantLanguage;
+  headline: string;
+  spoken_script: string;
+  key_highlights: string[];
+  mood: AssistantMood;
+  suggested_followups: string[];
+}
+
+export interface AssistantSettings {
+  enabled: boolean;
+  language: AssistantLanguage;
+  autoSpeak: boolean;
+}

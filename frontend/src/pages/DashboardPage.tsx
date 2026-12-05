@@ -48,6 +48,8 @@ interface DashboardPageProps {
   transactions: Transaction[];
   onNavigate: (page: PageKey) => void;
   onTestWhatIfPrompt?: (prompt: string) => void;
+  assistantEnabled?: boolean;
+  onTriggerVoiceAssistant?: () => void;
 }
 
 function buildAIChartSeries(
@@ -184,6 +186,8 @@ export function DashboardPage({
   transactions,
   onNavigate,
   onTestWhatIfPrompt,
+  assistantEnabled = false,
+  onTriggerVoiceAssistant,
 }: DashboardPageProps) {
   const [horizonDays, setHorizonDays] = useState<number>(30);
   const [step, setStep] = useState<'daily' | 'weekly'>('daily');
@@ -467,6 +471,16 @@ export function DashboardPage({
             <Printer className="h-3.5 w-3.5" />
             Export Brief
           </button>
+          {assistantEnabled && onTriggerVoiceAssistant && (
+            <button
+              type="button"
+              onClick={onTriggerVoiceAssistant}
+              className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#14243A] text-white font-medium hover:bg-[#1e3454] cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#148A83]" />
+              3D Voice Explain
+            </button>
+          )}
         </div>
       </div>
 

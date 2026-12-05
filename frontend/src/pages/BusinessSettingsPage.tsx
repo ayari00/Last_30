@@ -9,14 +9,16 @@ import {
   Plus,
   Rocket,
   RotateCcw,
+  Sparkles,
   Sprout,
   Store,
   Trash2,
   Users,
+  Volume2,
 } from 'lucide-react';
 import type { PageKey } from '../components/Layout';
 import { api } from '../services/api';
-import type { Business, BusinessType } from '../types/api';
+import type { AssistantLanguage, AssistantSettings, Business, BusinessType } from '../types/api';
 import { formatMoney } from '../utils/format';
 
 interface BusinessSettingsPageProps {
@@ -28,6 +30,8 @@ interface BusinessSettingsPageProps {
   onSaved: (saved: Business) => Promise<void>;
   onResetBusinessData: () => Promise<void>;
   onResetAllWorkspace: () => Promise<void>;
+  assistantSettings: AssistantSettings;
+  onUpdateAssistantSettings: (next: AssistantSettings) => void;
 }
 
 const BUSINESS_TYPES: {
@@ -92,6 +96,8 @@ export function BusinessSettingsPage({
   onSaved,
   onResetBusinessData,
   onResetAllWorkspace,
+  assistantSettings,
+  onUpdateAssistantSettings,
 }: BusinessSettingsPageProps) {
   const [mode, setMode] = useState<'edit' | 'create'>(business ? 'edit' : 'create');
   const [name, setName] = useState(business?.name ?? '');
@@ -511,6 +517,68 @@ export function BusinessSettingsPage({
               </div>
             </div>
           )}
+
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5 shadow-2xs">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#2463A6]">
+                  3D AI Voice Assistant
+                </h3>
+                <p className="text-xs text-[#5C6B7A] mt-0.5">
+                  Activate the multilingual 3D advisor on Resilience Radar &amp; What-if Decision Lab.
+                </p>
+              </div>
+              <Sparkles className="h-4 w-4 text-[#148A83] shrink-0" />
+            </div>
+
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-[#F7F9FB] px-3 py-2.5 text-xs cursor-pointer">
+              <span className="font-semibold text-[#14243A]">Activate 3D Voice Avatar</span>
+              <input
+                type="checkbox"
+                checked={assistantSettings.enabled}
+                onChange={(e) =>
+                  onUpdateAssistantSettings({ ...assistantSettings, enabled: e.target.checked })
+                }
+                className="h-4 w-4 accent-[#148A83]"
+              />
+            </label>
+
+            <div>
+              <label className="block text-xs font-medium text-[#5C6B7A] mb-1">
+                Voice Language
+              </label>
+              <select
+                value={assistantSettings.language}
+                onChange={(e) =>
+                  onUpdateAssistantSettings({
+                    ...assistantSettings,
+                    language: e.target.value as AssistantLanguage,
+                  })
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-[#14243A]"
+              >
+                <option value="en">English</option>
+                <option value="fr">Français (French)</option>
+                <option value="ar">العربية (Arabic)</option>
+                <option value="tn">تونسي (Tunisian Derja)</option>
+              </select>
+            </div>
+
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-xs cursor-pointer">
+              <span className="inline-flex items-center gap-1.5 text-[#5C6B7A]">
+                <Volume2 className="h-3.5 w-3.5 text-[#2463A6]" />
+                Auto-narrate new simulations
+              </span>
+              <input
+                type="checkbox"
+                checked={assistantSettings.autoSpeak}
+                onChange={(e) =>
+                  onUpdateAssistantSettings({ ...assistantSettings, autoSpeak: e.target.checked })
+                }
+                className="h-4 w-4 accent-[#2463A6]"
+              />
+            </label>
+          </div>
 
           <div className="bg-white border border-rose-200 rounded-xl p-5 space-y-3 shadow-2xs">
             <div className="flex items-center justify-between gap-2">

@@ -4,12 +4,15 @@ import json
 
 from app.models.business import Business
 from app.models.obligation import FinancialObligation
+from app.models.scenario import BusinessEvent, Scenario
 from app.models.transaction import Transaction
 from app.prompts.radar_analysis import RADAR_ANALYSIS_SYSTEM_PROMPT
 from app.schemas.ai_assist import (
+    AIAssistantExplainResponse,
     AIRadarBrief,
     AIRadarDashboardResponse,
     AIScenarioSuggestionsResponse,
+    AssistantLanguage,
 )
 from app.schemas.financial import CashFlowResponse, FinancialSummaryResponse, RisksResponse
 from app.services.ai.base import AIProvider
@@ -258,4 +261,142 @@ def generate_radar_ai_dashboard(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         response_model=AIRadarDashboardResponse,
+    )
+
+
+_LANGUAGE_GUIDANCE: dict[AssistantLanguage, str] = {
+    "en": "Respond in clear, warm, conversational English.",
+    "fr": "Réponds en français naturel, clair, chaleureux et fluide.",
+    "ar": "أجب باللغة العربية الفصحى المبسطة والواضحة بأسلوب ودي وطبيعي.",
+    "tn": "جاوب بالدارجة التونسية الواضحة والمفهومة بالحروف العربية مع كتابة الأرقام بأرقام واضحة، بأسلوب طبيعي وودّي.",
+}
+
+
+def generate_multilingual_assistant_explanation(
+    provider: AIProvider,
+    business: Business,
+    summary: FinancialSummaryResponse,
+    cash_flow: CashFlowResponse,
+    risks: RisksResponse,
+    transactions: list[Transaction],
+    obligations: list[FinancialObligation],
+    page: str,
+    language: AssistantLanguage,
+    scenario: Scenario | None = None,
+    event: BusinessEvent | None = None,
+    question: str | None = None,
+) -> AIAssistantExplainResponse:
+    """Generate a multilingual natural-language voice-over briefing for the 3D AI Avatar."""
+    unpaid_items = [
+        {
+            "description": tx.description,
+            "direction": "customer_owes_you" if tx.transaction_type == "income" else "you_owe_supplier",
+            "amount": str(tx.amount),
+            "due_date": (tx.due_date or tx.transaction_date).isoformat(),
+            "counterparty": tx.counterparty,
+            "status": tx.payment_status,
+        }
+        for tx in transactions
+        if tx.payment_status != "paid"
+    ] + [
+        {
+            "description": ob.description,
+            "direction": "customer_owes_you" if ob.obligation_type == "receivable" else "you_owe_supplier",
+            "amount": str(ob.amount),
+            "due_date": ob.due_date.isoformat(),
+            "counterparty": ob.counterparty,
+            "status": ob.status,
+        }
+        for ob in obligations
+        if ob.status != "paid"
+    ]
+
+    payload: dict[str, object] = {
+        "active_page": page,
+        "target_language": language,
+        "business": {
+            "name": business.name,
+            "business_type": business.business_type,
+            "currency": business.currency,
+            "notes": business.notes,
+        },
+        "cash_summary": {
+            "as_of_date": summary.as_of_date.isoformat(),
+            "cash_on_hand": str(summary.current_cash_balance),
+            "net_cash_flow": str(summary.net_realized_cash_flow),
+            "paid_income": str(summary.realized_income),
+            "paid_expenses": str(summary.realized_expenses),
+            "unpaid_customer_invoices": str(summary.outstanding_receivables),
+            "past_due_customer_invoices": str(summary.overdue_receivables),
+            "unpaid_supplier_bills": str(summary.outstanding_payables),
+            "past_due_supplier_bills": str(summary.overdue_payables),
+            "upcoming_bills_30d": str(summary.upcoming_obligations_30d),
+        },
+        "forecast_overview": {
+            "horizon_days": cash_flow.horizon_days,
+            "projected_ending_cash": str(cash_flow.projected_ending_cash),
+            "lowest_projected_cash": str(cash_flow.lowest_projected_cash),
+            "first_shortfall_date": (
+                cash_flow.first_shortfall_date.isoformat()
+                if cash_flow.first_shortfall_date
+                else None
+            ),
+        },
+        "monthly_trends": [
+            {
+                "month": m.month,
+                "actual_income": str(m.actual_income),
+                "actual_expenses": str(m.actual_expenses),
+            }
+            for m in cash_flow.monthly_trends
+        ],
+        "unpaid_or_past_due_items": unpaid_items[:12],
+        "risk_alerts": [
+            {"title": a.title, "severity": a.severity, "evidence": a.evidence}
+            for a in risks.alerts
+        ],
+    }
+
+    if scenario is not None and event is not None:
+        base = scenario.baseline_results
+        stress = scenario.scenario_results
+        payload["active_what_if_scenario"] = {
+            "scenario_name": scenario.scenario_name,
+            "event_type": event.event_type,
+            "description": event.description,
+            "horizon_days": scenario.horizon_days,
+            "normal_ending_cash": base.get("ending_cash"),
+            "stressed_ending_cash": stress.get("ending_cash"),
+            "lowest_stressed_cash": stress.get("lowest_cash"),
+            "first_shortfall_date": stress.get("first_shortfall_date"),
+            "ai_explanation": scenario.ai_explanation,
+        }
+
+    if question and question.strip():
+        payload["user_question"] = question.strip()
+
+    lang_rule = _LANGUAGE_GUIDANCE.get(language, _LANGUAGE_GUIDANCE["en"])
+    system_prompt = (
+        "You are AHEAD, an expressive 3D AI financial advisor speaking directly to the business owner. "
+        f"{lang_rule} "
+        "CRITICAL VOICE-OVER RULES:\n"
+        "1. Write 'spoken_script' as 4 to 6 natural, warm spoken sentences meant to be read aloud by a voice synthesizer "
+        "(NO markdown bullets, NO asterisks, NO emojis, NO JSON).\n"
+        "2. Explain everything visible on the active_page (cash position, graphs/trajectory, key risks, and if on decision-lab, "
+        "explain the simulated what-if scenario impact, timing, and top recommendation). If user_question is provided, answer it directly.\n"
+        "3. Cite ONLY exact numbers, counterparties, and dates present in the supplied JSON.\n"
+        "4. Return 'key_highlights' (3 short bullet strings), 'mood' ('calm' | 'analytical' | 'caution' | 'critical'), "
+        "and 'suggested_followups' (2-3 short questions the user can ask next in the same language).\n"
+        "5. Ensure 'language' matches target_language exactly."
+    )
+
+    user_prompt = (
+        f"Generate a voice-over explanation in language '{language}' for page '{page}' using ONLY this real data:\n\n"
+        + json.dumps(payload, indent=2)
+    )
+
+    return provider.generate_structured_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        response_model=AIAssistantExplainResponse,
     )

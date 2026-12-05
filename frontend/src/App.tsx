@@ -1,23 +1,61 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Layout, type PageKey } from './components/Layout';
+import { VoiceAvatarAssistant } from './components/VoiceAvatarAssistant';
 import { BusinessSettingsPage } from './pages/BusinessSettingsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DecisionLabPage } from './pages/DecisionLabPage';
 import { FinancialDataPage } from './pages/FinancialDataPage';
 import { InterventionsPage } from './pages/InterventionsPage';
 import { api } from './services/api';
-import type { Business, Transaction } from './types/api';
+import type { AssistantSettings, Business, Transaction } from './types/api';
+
+const ASSISTANT_STORAGE_KEY = 'ahead_assistant_settings_v1';
+
+function loadAssistantSettings(): AssistantSettings {
+  try {
+    const raw = window.localStorage.getItem(ASSISTANT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AssistantSettings>;
+      return {
+        enabled: parsed.enabled ?? true,
+        language:
+          parsed.language === 'fr' || parsed.language === 'ar' || parsed.language === 'tn'
+            ? parsed.language
+            : 'en',
+        autoSpeak: parsed.autoSpeak ?? false,
+      };
+    }
+  } catch {
+    // Ignore localStorage parse errors
+  }
+  return { enabled: true, language: 'en', autoSpeak: false };
+}
 
 export function App() {
   const [activePage, setActivePage] = useState<PageKey>('dashboard');
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [selectedBusinessId, setSelectedBusinessId] = useState<number | null>(null);
   const [selectedScenarioId, setSelectedScenarioId] = useState<number | null>(null);
+  const [labActiveScenarioId, setLabActiveScenarioId] = useState<number | null>(null);
   const [draftPrompt, setDraftPrompt] = useState<string>('');
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [backendHealthy, setBackendHealthy] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
+
+  const [assistantSettings, setAssistantSettings] = useState<AssistantSettings>(
+    loadAssistantSettings,
+  );
+  const [assistantTriggerNonce, setAssistantTriggerNonce] = useState(0);
+
+  function updateAssistantSettings(next: AssistantSettings) {
+    setAssistantSettings(next);
+    try {
+      window.localStorage.setItem(ASSISTANT_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
 
   const refreshBusinesses = useCallback(async (preferredId?: number) => {
     try {
@@ -106,6 +144,13 @@ export function App() {
       onNavigate={setActivePage}
       selectedBusiness={selectedBusiness}
       backendHealthy={backendHealthy}
+      assistantSettings={assistantSettings}
+      onToggleAssistant={() =>
+        updateAssistantSettings({
+          ...assistantSettings,
+          enabled: !assistantSettings.enabled,
+        })
+      }
     >
       {loading ? (
         <div className="text-sm text-[#5C6B7A]">Loading workspace...</div>
@@ -120,6 +165,8 @@ export function App() {
                 setDraftPrompt(promptText);
                 setActivePage('decision-lab');
               }}
+              assistantEnabled={assistantSettings.enabled}
+              onTriggerVoiceAssistant={() => setAssistantTriggerNonce((n) => n + 1)}
             />
           )}
           {activePage === 'decision-lab' && (
@@ -130,6 +177,9 @@ export function App() {
                 setSelectedScenarioId(scenarioId);
                 setActivePage('interventions');
               }}
+              onActiveScenarioChange={setLabActiveScenarioId}
+              assistantEnabled={assistantSettings.enabled}
+              onTriggerVoiceAssistant={() => setAssistantTriggerNonce((n) => n + 1)}
             />
           )}
           {activePage === 'interventions' && (
@@ -156,12 +206,15 @@ export function App() {
               }}
               onNavigate={setActivePage}
               initialNotice={resetNotice}
+              assistantSettings={assistantSettings}
+              onUpdateAssistantSettings={updateAssistantSettings}
               onSaved={async (saved) => {
                 setResetNotice(null);
                 await refreshBusinesses(saved.id);
               }}
               onResetBusinessData={async () => {
                 setSelectedScenarioId(null);
+                setLabActiveScenarioId(null);
                 setDraftPrompt('');
                 await refreshTransactions(selectedBusinessId);
                 setResetNotice(
@@ -172,6 +225,7 @@ export function App() {
                 setBusinesses([]);
                 setSelectedBusinessId(null);
                 setSelectedScenarioId(null);
+                setLabActiveScenarioId(null);
                 setDraftPrompt('');
                 setTransactions([]);
                 setResetNotice(
@@ -182,6 +236,17 @@ export function App() {
             />
           )}
         </>
+      )}
+
+      {selectedBusiness && (activePage === 'dashboard' || activePage === 'decision-lab') && (
+        <VoiceAvatarAssistant
+          business={selectedBusiness}
+          activePage={activePage}
+          scenarioId={activePage === 'decision-lab' ? labActiveScenarioId : null}
+          settings={assistantSettings}
+          onUpdateSettings={updateAssistantSettings}
+          triggerNonce={assistantTriggerNonce}
+        />
       )}
     </Layout>
   );
